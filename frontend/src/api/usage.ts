@@ -9,6 +9,7 @@ import type {
   UsageQueryParams,
   UsageStatsResponse,
   PaginatedResponse,
+  UsageRequestLog,
   TrendDataPoint,
   ModelStat,
   UserErrorRequest,
@@ -128,6 +129,17 @@ export async function query(
   config: { signal?: AbortSignal } = {}
 ): Promise<PaginatedResponse<UsageLog>> {
   const { data } = await apiClient.get<PaginatedResponse<UsageLog>>('/usage', {
+    ...config,
+    params
+  })
+  return data
+}
+
+export async function queryRequests(
+  params: UsageQueryParams & { sort_by?: string; sort_order?: 'asc' | 'desc' },
+  config: { signal?: AbortSignal } = {}
+): Promise<PaginatedResponse<UsageRequestLog>> {
+  const { data } = await apiClient.get<PaginatedResponse<UsageRequestLog>>('/usage/requests', {
     ...config,
     params
   })
@@ -326,6 +338,7 @@ export async function getMyErrorDetail(id: number): Promise<UserErrorRequestDeta
 export const usageAPI = {
   list,
   query,
+  queryRequests,
   getStats,
   getStatsByDateRange,
   getByDateRange,

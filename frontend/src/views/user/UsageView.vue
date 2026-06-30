@@ -116,6 +116,15 @@
               />
             </div>
 
+            <div class="min-w-[160px]">
+              <label class="input-label">{{ t('usage.requestStatus') }}</label>
+              <Select
+                v-model="filters.status"
+                :options="requestStatusOptions"
+                @change="applyFilters"
+              />
+            </div>
+
             <!-- Date Range Filter -->
             <div>
               <label class="input-label">{{ t('usage.timeRange') }}</label>
@@ -164,20 +173,9 @@
       </template>
 
       <template #table>
-        <!-- Tab 切换栏 -->
-        <div v-if="errorViewEnabled" class="mb-0 flex gap-2 border-b border-gray-200 px-4 pt-3 dark:border-dark-700">
-          <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
-            {{ t('usage.tabs.usage') }}
-          </button>
-          <button class="tab" :class="{ 'tab-active': activeTab === 'errors' }" @click="switchToErrors">
-            {{ t('usage.tabs.errors') }}
-          </button>
-        </div>
-
-        <!-- 用量明细表 -->
         <!-- flex 链让 DataTable 根 .table-wrapper(flex:1)拿到有界高度以启用内部滚动。
              虚拟化器测高 race 导致的概率空白,已在 DataTable 内用「就绪门控 + initialRect 兜底」根治。 -->
-        <div v-show="activeTab === 'usage'" class="flex min-h-0 flex-1 flex-col">
+        <div class="flex min-h-0 flex-1 flex-col">
           <DataTable
           :columns="columns"
           :data="usageLogs"
@@ -191,8 +189,24 @@
         >
           <template #cell-api_key="{ row }">
             <span class="text-sm text-gray-900 dark:text-white">{{
-              row.api_key?.name || '-'
+              displayApiKeyName(row)
             }}</span>
+          </template>
+
+          <template #cell-status="{ row }">
+            <div class="space-y-1">
+              <span
+                class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium"
+                :class="isErrorRow(row)
+                  ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'"
+              >
+                {{ isErrorRow(row) ? t('usage.requestStatusError') : t('usage.requestStatusSuccess') }}
+              </span>
+              <span v-if="isErrorRow(row) && row.status_code" class="block text-xs text-gray-500 dark:text-gray-400">
+                HTTP {{ row.status_code }}
+              </span>
+            </div>
           </template>
 
           <template #cell-model="{ value }">
@@ -221,15 +235,19 @@
           </template>
 
           <template #cell-billing_mode="{ row }">
-            <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium"
+            <span
+              v-if="!isErrorRow(row)"
+              class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium"
                   :class="getBillingModeBadgeClass(getDisplayBillingMode(row))">
               {{ getBillingModeLabel(getDisplayBillingMode(row), t) }}
             </span>
+            <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
           </template>
 
           <template #cell-tokens="{ row }">
+            <span v-if="isErrorRow(row)" class="text-sm text-gray-400 dark:text-gray-500">-</span>
             <!-- 图片生成请求 -->
-            <div v-if="isImageUsage(row)" class="flex items-center gap-1.5">
+            <div v-else-if="isImageUsage(row)" class="flex items-center gap-1.5">
               <svg
                 class="h-4 w-4 text-indigo-500"
                 fill="none"
@@ -315,7 +333,8 @@
           </template>
 
           <template #cell-cost="{ row }">
-            <div class="flex items-center gap-1.5 text-sm">
+            <span v-if="isErrorRow(row)" class="text-sm text-gray-400 dark:text-gray-500">-</span>
+            <div v-else class="flex items-center gap-1.5 text-sm">
               <span class="font-medium text-green-600 dark:text-green-400">
                 ${{ (row.actual_cost ?? 0).toFixed(6) }}
               </span>
@@ -365,31 +384,33 @@
             <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
           </template>
 
+          <template #cell-error="{ row }">
+            <div v-if="isErrorRow(row)" class="max-w-[320px] space-y-1 text-sm">
+              <div class="break-all text-red-600 dark:text-red-300">
+                {{ row.error_message || row.message || '-' }}
+              </div>
+              <button
+                v-if="row.error_id"
+                type="button"
+                class="text-xs font-medium text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
+                @click="openErrorDetail(row.error_id)"
+              >
+                {{ t('usage.viewErrorDetail') }}
+              </button>
+            </div>
+            <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
+          </template>
+
           <template #empty>
             <EmptyState :message="t('usage.noRecords')" />
           </template>
         </DataTable>
         </div>
-
-        <!-- 错误请求表 -->
-        <div v-if="errorViewEnabled" v-show="activeTab === 'errors'" class="flex min-h-0 flex-1 flex-col">
-          <UserErrorRequestsTable
-            :rows="errorRows"
-            :total="errorTotal"
-            :loading="errorLoading"
-            :page="errorPage"
-            :page-size="errorPageSize"
-            :api-keys="apiKeys"
-            @filter="onErrorFilter"
-            @update:page="onErrorPage"
-            @update:pageSize="onErrorPageSize"
-          />
-        </div>
       </template>
 
       <template #pagination>
         <Pagination
-          v-if="pagination.total > 0 && activeTab === 'usage'"
+          v-if="pagination.total > 0"
           :page="pagination.page"
           :total="pagination.total"
           :page-size="pagination.page_size"
@@ -604,6 +625,11 @@
       </div>
     </div>
   </Teleport>
+
+  <UserErrorDetailModal
+    v-model:show="showErrorDetailModal"
+    :error-id="selectedErrorId"
+  />
 </template>
 
 <script setup lang="ts">
@@ -619,8 +645,8 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import Select from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import Icon from '@/components/icons/Icon.vue'
-import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
-import type { UsageLog, ApiKey, UsageQueryParams, UsageStatsResponse, UserErrorRequest } from '@/types'
+import UserErrorDetailModal from '@/components/user/UserErrorDetailModal.vue'
+import type { ApiKey, UsageQueryParams, UsageStatsResponse, UsageRequestLog } from '@/types'
 import type { Column } from '@/components/common/types'
 import { formatDateTime, formatReasoningEffort } from '@/utils/format'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -655,12 +681,12 @@ let abortController: AbortController | null = null
 // Tooltip state
 const tooltipVisible = ref(false)
 const tooltipPosition = ref({ x: 0, y: 0 })
-const tooltipData = ref<UsageLog | null>(null)
+const tooltipData = ref<UsageRequestLog | null>(null)
 
 // Token tooltip state
 const tokenTooltipVisible = ref(false)
 const tokenTooltipPosition = ref({ x: 0, y: 0 })
-const tokenTooltipData = ref<UsageLog | null>(null)
+const tokenTooltipData = ref<UsageRequestLog | null>(null)
 
 // Usage stats from API
 const usageStats = ref<UsageStatsResponse | null>(null)
@@ -679,6 +705,7 @@ const cacheStats = computed(() => {
 })
 
 const columns = computed<Column[]>(() => [
+  { key: 'status', label: t('usage.requestStatus'), sortable: false },
   { key: 'api_key', label: t('usage.apiKeyFilter'), sortable: false },
   { key: 'model', label: t('usage.model'), sortable: true },
   { key: 'reasoning_effort', label: t('usage.reasoningEffort'), sortable: false },
@@ -690,10 +717,11 @@ const columns = computed<Column[]>(() => [
   { key: 'first_token', label: t('usage.firstToken'), sortable: false },
   { key: 'duration', label: t('usage.duration'), sortable: false },
   { key: 'created_at', label: t('usage.time'), sortable: true },
-  { key: 'user_agent', label: t('usage.userAgent'), sortable: false }
+  { key: 'user_agent', label: t('usage.userAgent'), sortable: false },
+  { key: 'error', label: t('usage.errorMessage'), sortable: false }
 ])
 
-const usageLogs = ref<UsageLog[]>([])
+const usageLogs = ref<UsageRequestLog[]>([])
 const apiKeys = ref<ApiKey[]>([])
 const loading = ref(false)
 const exporting = ref(false)
@@ -707,6 +735,12 @@ const apiKeyOptions = computed(() => {
     }))
   ]
 })
+
+const requestStatusOptions = computed(() => [
+  { value: 'all', label: t('usage.requestStatusAll') },
+  { value: 'success', label: t('usage.requestStatusSuccess') },
+  { value: 'error', label: t('usage.requestStatusError') }
+])
 
 // Helper function to format date in local timezone
 const formatLocalDate = (date: Date): string => {
@@ -723,6 +757,7 @@ const startDate = ref(formatLocalDate(weekAgo))
 const endDate = ref(formatLocalDate(now))
 
 const filters = ref<UsageQueryParams>({
+  status: 'all',
   api_key_id: undefined,
   start_date: undefined,
   end_date: undefined
@@ -741,12 +776,6 @@ const onDateRangeChange = (range: {
   filters.value.start_date = range.startDate
   filters.value.end_date = range.endDate
   applyFilters()
-  errorPage.value = 1
-  if (activeTab.value === 'errors') {
-    loadErrors()
-  } else {
-    errorRows.value = []  // 失效，下次切到 errors tab 时按新日期重新加载
-  }
 }
 
 const pagination = reactive({
@@ -771,7 +800,7 @@ const formatUserAgent = (ua: string): string => {
   return ua
 }
 
-const getRequestTypeLabel = (log: UsageLog): string => {
+const getRequestTypeLabel = (log: UsageRequestLog): string => {
   const requestType = resolveUsageRequestType(log)
   if (requestType === 'ws_v2') return t('usage.ws')
   if (requestType === 'stream') return t('usage.stream')
@@ -779,7 +808,7 @@ const getRequestTypeLabel = (log: UsageLog): string => {
   return t('usage.unknown')
 }
 
-const getRequestTypeBadgeClass = (log: UsageLog): string => {
+const getRequestTypeBadgeClass = (log: UsageRequestLog): string => {
   const requestType = resolveUsageRequestType(log)
   if (requestType === 'ws_v2') return 'bg-violet-100 text-violet-800 dark:bg-violet-900 dark:text-violet-200'
   if (requestType === 'stream') return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200'
@@ -788,7 +817,7 @@ const getRequestTypeBadgeClass = (log: UsageLog): string => {
 }
 
 
-const getRequestTypeExportText = (log: UsageLog): string => {
+const getRequestTypeExportText = (log: UsageRequestLog): string => {
   const requestType = resolveUsageRequestType(log)
   if (requestType === 'ws_v2') return 'WS'
   if (requestType === 'stream') return 'Stream'
@@ -796,10 +825,13 @@ const getRequestTypeExportText = (log: UsageLog): string => {
   return 'Unknown'
 }
 
-const formatUsageEndpoints = (log: UsageLog): string => {
+const formatUsageEndpoints = (log: UsageRequestLog): string => {
   const inbound = log.inbound_endpoint?.trim()
   return inbound || '-'
 }
+
+const isErrorRow = (log: UsageRequestLog): boolean => log.kind === 'error'
+const displayApiKeyName = (log: UsageRequestLog): string => log.api_key?.name || log.api_key_name || '-'
 
 const formatTokens = (value: number): string => {
   if (value >= 1_000_000_000) {
@@ -834,7 +866,7 @@ const loadUsageLogs = async () => {
   const { signal } = currentAbortController
   loading.value = true
   try {
-    const response = await usageAPI.query(
+    const response = await usageAPI.queryRequests(
       buildUsageQueryParams(pagination.page, pagination.page_size),
       { signal }
     )
@@ -891,6 +923,7 @@ const applyFilters = () => {
 
 const resetFilters = () => {
   filters.value = {
+    status: 'all',
     api_key_id: undefined,
     start_date: undefined,
     end_date: undefined
@@ -958,12 +991,12 @@ const exportToCSV = async () => {
   appStore.showInfo(t('usage.preparingExport'))
 
   try {
-    const allLogs: UsageLog[] = []
+    const allLogs: UsageRequestLog[] = []
     const pageSize = 100 // Use a larger page size for export to reduce requests
     const totalRequests = Math.ceil(pagination.total / pageSize)
 
     for (let page = 1; page <= totalRequests; page++) {
-      const response = await usageAPI.query(buildUsageQueryParams(page, pageSize))
+      const response = await usageAPI.queryRequests(buildUsageQueryParams(page, pageSize))
       allLogs.push(...response.items)
     }
 
@@ -993,19 +1026,19 @@ const exportToCSV = async () => {
     const rows = allLogs.map((log) =>
       [
         log.created_at,
-        log.api_key?.name || '',
+        displayApiKeyName(log),
         log.model,
         formatReasoningEffort(log.reasoning_effort),
         log.inbound_endpoint || '',
         getRequestTypeExportText(log),
         getBillingModeLabel(getDisplayBillingMode(log), t),
-        log.input_tokens,
-        log.output_tokens,
-        log.cache_read_tokens,
-        log.cache_creation_tokens,
-        log.rate_multiplier,
-        (log.actual_cost ?? 0).toFixed(8),
-        (log.total_cost ?? 0).toFixed(8),
+        isErrorRow(log) ? '' : log.input_tokens,
+        isErrorRow(log) ? '' : log.output_tokens,
+        isErrorRow(log) ? '' : log.cache_read_tokens,
+        isErrorRow(log) ? '' : log.cache_creation_tokens,
+        isErrorRow(log) ? '' : log.rate_multiplier,
+        isErrorRow(log) ? '' : (log.actual_cost ?? 0).toFixed(8),
+        isErrorRow(log) ? '' : (log.total_cost ?? 0).toFixed(8),
         log.first_token_ms ?? '',
         log.duration_ms
       ].map(escapeCSVValue)
@@ -1034,7 +1067,8 @@ const exportToCSV = async () => {
 }
 
 // Tooltip functions
-const showTooltip = (event: MouseEvent, row: UsageLog) => {
+const showTooltip = (event: MouseEvent, row: UsageRequestLog) => {
+  if (isErrorRow(row)) return
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
 
@@ -1051,7 +1085,8 @@ const hideTooltip = () => {
 }
 
 // Token tooltip functions
-const showTokenTooltip = (event: MouseEvent, row: UsageLog) => {
+const showTokenTooltip = (event: MouseEvent, row: UsageRequestLog) => {
+  if (isErrorRow(row)) return
   const target = event.currentTarget as HTMLElement
   const rect = target.getBoundingClientRect()
 
@@ -1066,50 +1101,11 @@ const hideTokenTooltip = () => {
   tokenTooltipData.value = null
 }
 
-// ── Error Requests Tab ──────────────────────────────────────────────────────
-const activeTab = ref<'usage' | 'errors'>('usage')
-const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
-
-const errorRows = ref<UserErrorRequest[]>([])
-const errorLoading = ref(false)
-const errorPage = ref(1)
-const errorPageSize = ref(20)
-const errorTotal = ref(0)
-const errorFilter = ref<{ model: string; category: string; api_key_id: number | null }>({ model: '', category: '', api_key_id: null })
-
-const loadErrors = async () => {
-  errorLoading.value = true
-  try {
-    const resp = await usageAPI.listMyErrorRequests({
-      page: errorPage.value,
-      page_size: errorPageSize.value,
-      start_date: startDate.value,
-      end_date: endDate.value,
-      model: errorFilter.value.model || undefined,
-      category: errorFilter.value.category || undefined,
-      api_key_id: errorFilter.value.api_key_id ?? undefined,
-    })
-    errorRows.value = resp.items
-    errorTotal.value = resp.total
-  } catch (error) {
-    console.error('[UsageView] loadErrors failed:', error)
-    appStore.showError(t('usage.errors.failedToLoad'))
-  } finally {
-    errorLoading.value = false
-  }
-}
-
-const onErrorFilter = (f: { model: string; category: string; api_key_id: number | null }) => {
-  errorFilter.value = f
-  errorPage.value = 1
-  loadErrors()
-}
-const onErrorPage = (p: number) => { errorPage.value = p; loadErrors() }
-const onErrorPageSize = (s: number) => { errorPageSize.value = s; errorPage.value = 1; loadErrors() }
-
-const switchToErrors = () => {
-  activeTab.value = 'errors'
-  if (errorRows.value.length === 0) loadErrors()
+const showErrorDetailModal = ref(false)
+const selectedErrorId = ref<number | null>(null)
+const openErrorDetail = (id: number) => {
+  selectedErrorId.value = id
+  showErrorDetailModal.value = true
 }
 
 onMounted(() => {

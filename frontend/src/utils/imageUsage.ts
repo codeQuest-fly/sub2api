@@ -4,8 +4,8 @@ type Translate = (key: string) => string
 
 // --- Image output token / cost helpers ---
 
-type ImageOutputTokenRow = Pick<UsageLog, 'output_tokens' | 'image_output_tokens'>
-type ImageOutputCostRow = Pick<UsageLog, 'image_output_cost'>
+type ImageOutputTokenRow = Partial<Pick<UsageLog, 'output_tokens' | 'image_output_tokens'>>
+type ImageOutputCostRow = Partial<Pick<UsageLog, 'image_output_cost'>>
 
 /** Whether the row contains any image-output tokens. */
 export const hasImageOutputTokens = (row: ImageOutputTokenRow | null | undefined): boolean =>
@@ -30,7 +30,10 @@ const knownImageBillingSizes = new Set(['1K', '2K', '4K', 'mixed'])
 type ImageUsageRow = Pick<
   UsageLog,
   'image_size' | 'image_input_size' | 'image_output_size' | 'image_size_source' | 'image_size_breakdown'
->
+> | Partial<Pick<
+  UsageLog,
+  'image_size' | 'image_input_size' | 'image_output_size' | 'image_size_source' | 'image_size_breakdown'
+>>
 
 const trimmed = (value: string | null | undefined): string => value?.trim() ?? ''
 

@@ -616,6 +616,7 @@ urlFallbackLoop:
 			if err != nil {
 				return nil, err
 			}
+			applyOAuthAccountHeaderRules(p.ctx, p.settingService, p.account, upstreamReq)
 
 			resp, err = p.httpUpstream.Do(upstreamReq, p.proxyURL, p.account.ID, p.account.Concurrency)
 			if err == nil && resp == nil {
@@ -4317,6 +4318,7 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 	if v := clientBeta; v != "" {
 		req.Header.Set("anthropic-beta", v)
 	}
+	applyOAuthAccountHeaderRules(ctx, s.settingService, account, req)
 
 	// 代理 URL
 	proxyURL := ""

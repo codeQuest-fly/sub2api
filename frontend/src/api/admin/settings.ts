@@ -20,6 +20,19 @@ export interface DefaultSubscriptionSetting {
 export type PlatformType = "anthropic" | "openai" | "gemini" | "antigravity"
 export type QuotaWindowType = "daily" | "weekly" | "monthly"
 
+export type OAuthAccountHeaderRuleAccountType = "oauth" | "setup-token"
+
+export interface OAuthAccountHeaderRule {
+  id?: string
+  enabled: boolean
+  platforms?: PlatformType[]
+  account_types?: OAuthAccountHeaderRuleAccountType[]
+  account_ids?: number[]
+  account_name_contains?: string
+  account_name_regex?: string
+  headers: Record<string, string>
+}
+
 /** 单平台三档限额；null = 不限制，undefined = 未填（等价 null） */
 export interface PlatformQuotaLimits {
   daily:   number | null
@@ -559,11 +572,13 @@ export interface SystemSettings {
   enable_claude_oauth_system_prompt_injection: boolean;
   claude_oauth_system_prompt: string;
   claude_oauth_system_prompt_blocks: string;
+  claude_oauth_system_prompt_injection_api_key_account_ids: string;
   enable_anthropic_cache_ttl_1h_injection: boolean;
   rewrite_message_cache_control: boolean;
   antigravity_user_agent_version: string;
   openai_codex_user_agent: string;
   openai_allow_claude_code_codex_plugin: boolean;
+  oauth_account_header_rules: string;
   web_search_emulation_enabled?: boolean;
 
   // Payment configuration
@@ -798,11 +813,13 @@ export interface UpdateSettingsRequest {
   enable_claude_oauth_system_prompt_injection?: boolean;
   claude_oauth_system_prompt?: string;
   claude_oauth_system_prompt_blocks?: string;
+  claude_oauth_system_prompt_injection_api_key_account_ids?: string;
   enable_anthropic_cache_ttl_1h_injection?: boolean;
   rewrite_message_cache_control?: boolean;
   antigravity_user_agent_version?: string;
   openai_codex_user_agent?: string;
   openai_allow_claude_code_codex_plugin?: boolean;
+  oauth_account_header_rules?: string;
   // Payment configuration
   payment_enabled?: boolean;
   risk_control_enabled?: boolean;

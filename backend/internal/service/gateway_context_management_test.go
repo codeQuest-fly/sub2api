@@ -207,6 +207,17 @@ func TestComputeFinalAnthropicBeta_APIKey_NoClientBetaInjectOff_ShouldNotSet(t *
 	require.Equal(t, "", final)
 }
 
+func TestComputeFinalAnthropicBeta_APIKey_BillingSystemBlockInjectsAPIKeyBeta(t *testing.T) {
+	s := newTestGatewayServiceForBeta(true)
+	body := []byte(`{"model":"claude-sonnet-4-6","system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.161.abc; cc_entrypoint=cli; cch=00000;"}]}`)
+
+	final, ok := s.computeFinalAnthropicBeta("apikey", false, "claude-sonnet-4-6", http.Header{}, body, nil)
+
+	require.True(t, ok)
+	require.True(t, anthropicBetaTokensContains(final, claude.BetaClaudeCode))
+	require.False(t, anthropicBetaTokensContains(final, claude.BetaOAuth))
+}
+
 // ============================================================================
 // computeFinalCountTokensAnthropicBeta
 // ============================================================================

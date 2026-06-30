@@ -300,6 +300,161 @@ func TestHandleStreamingResponse_StreamReadErrorAfterOutput_PassesThrough(t *tes
 	require.Contains(t, body, "upstream stream disconnected", "error.message 必须包含具体根因，Claude Code 等客户端才能显示有效错误文案")
 }
 
+func TestAnthropicErrorTypeToStatus(t *testing.T) {
+	cases := []struct {
+		errType string
+		want    int
+	}{
+		{"invalid_request_error", http.StatusBadRequest},
+		{"authentication_error", http.StatusUnauthorized},
+		{"permission_error", http.StatusForbidden},
+		{"not_found_error", http.StatusNotFound},
+		{"request_too_large", http.StatusRequestEntityTooLarge},
+		{"rate_limit_error", http.StatusTooManyRequests},
+		{"api_error", http.StatusInternalServerError},
+		{"overloaded_error", 529},
+		{"", http.StatusBadGateway},
+		{"some_unknown_type", http.StatusBadGateway},
+	}
+	for _, tc := range cases {
+		t.Run(tc.errType, func(t *testing.T) {
+			require.Equal(t, tc.want, anthropicErrorTypeToStatus(tc.errType, http.StatusBadGateway))
+		})
+	}
+}
+
+func TestIsRetryableStreamErrorStatus(t *testing.T) {
+	// 仅瞬时服务端错误启用同账号重试；429/502/403 等不启用（避免无谓重试或触发临时封禁）。
+	require.True(t, isRetryableStreamErrorStatus(529))
+	require.True(t, isRetryableStreamErrorStatus(http.StatusInternalServerError))
+	require.False(t, isRetryableStreamErrorStatus(http.StatusTooManyRequests))
+	require.False(t, isRetryableStreamErrorStatus(http.StatusBadGateway))
+	require.False(t, isRetryableStreamErrorStatus(http.StatusForbidden))
+	require.False(t, isRetryableStreamErrorStatus(http.StatusUnauthorized))
+}
+
+// 上游以 HTTP 200 + 流内 event:error 形式下发"overloaded"错误（输出前）：
+// 必须解析为真实状态码 529（不再硬编码 403），返回 *UpstreamFailoverError 并允许同账号重试，
+// ResponseBody 保留真实 message 供 ops/handler 使用。
+func TestHandleStreamingResponse_InStreamErrorBeforeOutput_OverloadedFailover(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := newMinimalGatewayService()
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	pr, pw := io.Pipe()
+	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: pr}
+
+	go func() {
+		defer func() { _ = pw.Close() }()
+		_, _ = pw.Write([]byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"))
+	}()
+
+	result, err := svc.handleStreamingResponse(context.Background(), resp, c, &Account{ID: 1}, time.Now(), "model", "model", false)
+	_ = pr.Close()
+
+	require.Error(t, err)
+	require.Nil(t, result, "失败移交场景下不应返回 streamingResult")
+
+	var failoverErr *UpstreamFailoverError
+	require.True(t, errors.As(err, &failoverErr), "流内错误必须包成 *UpstreamFailoverError，期望: %v", err)
+	require.Equal(t, 529, failoverErr.StatusCode, "overloaded_error 必须映射为 529，而不是硬编码 403")
+	require.True(t, failoverErr.RetryableOnSameAccount, "overloaded 属瞬时错误，应允许同账号重试")
+
+	require.Contains(t, ExtractUpstreamErrorMessage(failoverErr.ResponseBody), "Overloaded",
+		"ResponseBody 必须保留真实上游 message，否则 ops 日志会丢失诊断信息")
+
+	// 客户端在输出前不应收到任何错误字节，由 handler 层决定 failover
+	require.Empty(t, rec.Body.String())
+}
+
+// 流内 rate_limit_error 必须映射为 429，而不是被伪装成 403/502 "Upstream access forbidden"。
+func TestHandleStreamingResponse_InStreamErrorRateLimit_MapsTo429(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	svc := newMinimalGatewayService()
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	pr, pw := io.Pipe()
+	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: pr}
+
+	go func() {
+		defer func() { _ = pw.Close() }()
+		_, _ = pw.Write([]byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Rate limited\"}}\n\n"))
+	}()
+
+	result, err := svc.handleStreamingResponse(context.Background(), resp, c, &Account{ID: 1}, time.Now(), "model", "model", false)
+	_ = pr.Close()
+
+	require.Error(t, err)
+	require.Nil(t, result)
+
+	var failoverErr *UpstreamFailoverError
+	require.True(t, errors.As(err, &failoverErr))
+	require.Equal(t, http.StatusTooManyRequests, failoverErr.StatusCode, "rate_limit_error 必须映射为 429")
+	require.False(t, failoverErr.RetryableOnSameAccount, "限流应直接换号，不在被限流账号上同账号重试")
+	require.Contains(t, ExtractUpstreamErrorMessage(failoverErr.ResponseBody), "Rate limited")
+}
+
+func TestHandleStreamingResponse_InStreamPermissionError_HandlesAccountState(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	repo := &rateLimitAccountRepoStub{}
+	svc := newMinimalGatewayService()
+	svc.rateLimitService = NewRateLimitService(repo, nil, svc.cfg, nil, nil)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	pr, pw := io.Pipe()
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"x-request-id": []string{"req_stream_permission"}},
+		Body:       pr,
+	}
+
+	go func() {
+		defer func() { _ = pw.Close() }()
+		_, _ = pw.Write([]byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"message\":\"Organization disabled\"}}\n\n"))
+	}()
+
+	result, err := svc.handleStreamingResponse(
+		context.Background(),
+		resp,
+		c,
+		&Account{ID: 77, Platform: PlatformAnthropic, Type: AccountTypeOAuth, Name: "oauth-77"},
+		time.Now(),
+		"claude-opus-4-8",
+		"claude-opus-4-8",
+		false,
+	)
+	_ = pr.Close()
+
+	require.Error(t, err)
+	require.Nil(t, result)
+
+	var failoverErr *UpstreamFailoverError
+	require.True(t, errors.As(err, &failoverErr))
+	require.Equal(t, http.StatusForbidden, failoverErr.StatusCode)
+	require.Contains(t, ExtractUpstreamErrorMessage(failoverErr.ResponseBody), "Organization disabled")
+	require.Equal(t, 1, repo.setErrorCalls, "流内 permission_error 必须触发账号错误处理，避免坏 OAuth 账号继续被调度")
+	require.Contains(t, repo.lastErrorMsg, "Access forbidden (403)")
+	require.Contains(t, repo.lastErrorMsg, "Organization disabled")
+
+	rawEvents, ok := c.Get(OpsUpstreamErrorsKey)
+	require.True(t, ok, "流内错误必须写入 ops upstream_errors")
+	events, ok := rawEvents.([]*OpsUpstreamErrorEvent)
+	require.True(t, ok)
+	require.Len(t, events, 1)
+	require.Equal(t, "stream_error", events[0].Kind)
+	require.Equal(t, http.StatusForbidden, events[0].UpstreamStatusCode)
+	require.Equal(t, int64(77), events[0].AccountID)
+}
+
 // 默认 (*net.OpError).Error() 会拼接 Source/Addr 字段，泄露内部 IP/端口与上游
 // 服务器地址。sanitizeStreamError 必须剥离这些信息，避免基础设施拓扑通过
 // failover ResponseBody 或 SSE error 帧返回给客户端。

@@ -1317,8 +1317,8 @@ func (s *GatewayService) buildOAuthMetadataUserID(parsed *ParsedRequest, account
 	return FormatMetadataUserID(userID, accountUUID, sessionID, uaVersion)
 }
 
-// applyClaudeCodeOAuthMimicryToBody 将"非 Claude Code 客户端 + Claude OAuth 账号"
-// 路径上原本只在 /v1/messages 里做的完整伪装应用到任意 body 上。
+// applyClaudeCodeOAuthMimicryToBody 将"非 Claude Code 客户端 + Claude 账号"
+// 路径上原本只在 /v1/messages 里做的 system blocks/body 伪装应用到任意 body 上。
 //
 // 这是 /v1/messages 主路径上 rewriteSystemForNonClaudeCode +
 // normalizeClaudeOAuthRequestBody 流程的通用版，供 OpenAI 协议兼容层
@@ -1330,7 +1330,7 @@ func (s *GatewayService) buildOAuthMetadataUserID(parsed *ParsedRequest, account
 //
 // 参数：
 //   - ctx / c：用于读取指纹和 gateway settings；c 可为 nil（如 count_tokens）。
-//   - account：必须是 OAuth 账号，且调用方已判断不是 Claude Code 客户端。
+//   - account：必须是 Anthropic 账号，且调用方已判断不是 Claude Code 客户端。
 //   - body：已经 marshal 成 Anthropic /v1/messages 格式的请求体。
 //   - systemRaw：body 中原始 system 字段（用于判断是否需要 rewrite）。
 //   - model：最终会发给上游的模型 ID（用于 haiku 旁路 + metadata 版本选择）。
@@ -1344,11 +1344,11 @@ func (s *GatewayService) applyClaudeCodeOAuthMimicryToBody(
 	systemRaw any,
 	model string,
 ) []byte {
-	if account == nil || !account.IsOAuth() || len(body) == 0 {
+	if account == nil || len(body) == 0 {
 		return body
 	}
 
-	systemPromptInjectionEnabled, systemPrompt, systemPromptBlocks := s.claudeOAuthSystemPromptInjectionSettings(ctx)
+	systemPromptInjectionEnabled, systemPrompt, systemPromptBlocks, _ := s.claudeOAuthSystemPromptInjectionSettings(ctx)
 	systemRewritten := false
 	if systemPromptInjectionEnabled && !strings.Contains(strings.ToLower(model), "haiku") {
 		body = rewriteSystemForNonClaudeCodeWithPromptBlocks(body, normalizeSystemParam(systemRaw), systemPrompt, systemPromptBlocks)
@@ -1357,7 +1357,7 @@ func (s *GatewayService) applyClaudeCodeOAuthMimicryToBody(
 
 	normalizeOpts := claudeOAuthNormalizeOptions{stripSystemCacheControl: !systemRewritten}
 
-	if s.identityService != nil && c != nil && c.Request != nil {
+	if account.IsOAuth() && s.identityService != nil && c != nil && c.Request != nil {
 		if fp, err := s.identityService.GetOrCreateFingerprint(ctx, account.ID, c.Request.Header); err == nil && fp != nil {
 			mimicMPT := false
 			if s.settingService != nil {
@@ -4348,6 +4348,51 @@ func ValidateClaudeOAuthSystemPromptBlocksConfig(raw string) error {
 	return nil
 }
 
+func parseClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs(raw string) ([]int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	var ids []int64
+	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+		return nil, infraerrors.BadRequest("INVALID_CLAUDE_OAUTH_SYSTEM_PROMPT_INJECTION_API_KEY_ACCOUNT_IDS", "api key account ids must be a JSON array")
+	}
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, infraerrors.BadRequest("INVALID_CLAUDE_OAUTH_SYSTEM_PROMPT_INJECTION_API_KEY_ACCOUNT_IDS", "api key account ids must be positive integers")
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+func ValidateClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs(raw string) error {
+	_, err := parseClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs(raw)
+	return err
+}
+
+func claudeSystemPromptInjectionMatchesAPIKeyAccount(raw string, account *Account) bool {
+	if account == nil || account.Platform != PlatformAnthropic || account.Type != AccountTypeAPIKey {
+		return false
+	}
+	ids, err := parseClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs(raw)
+	if err != nil || len(ids) == 0 {
+		return false
+	}
+	for _, id := range ids {
+		if id == account.ID {
+			return true
+		}
+	}
+	return false
+}
+
 func rewriteSystemForNonClaudeCodeWithPromptBlocks(body []byte, system any, expansionPrompt string, blocksConfig string) []byte {
 	system = normalizeSystemParam(system)
 	expansionPrompt = defaultClaudeOAuthExpansionPrompt(expansionPrompt)
@@ -4670,11 +4715,25 @@ func (s *GatewayService) shouldInjectAnthropicCacheTTL1h(ctx context.Context, ac
 	return s.settingService.IsAnthropicCacheTTL1hInjectionEnabled(ctx)
 }
 
-func (s *GatewayService) claudeOAuthSystemPromptInjectionSettings(ctx context.Context) (bool, string, string) {
+func (s *GatewayService) claudeOAuthSystemPromptInjectionSettings(ctx context.Context) (bool, string, string, string) {
 	if s == nil || s.settingService == nil {
-		return true, "", ""
+		return true, "", "", ""
 	}
 	return s.settingService.GetClaudeOAuthSystemPromptInjectionSettings(ctx)
+}
+
+func (s *GatewayService) shouldApplyClaudeSystemPromptInjection(ctx context.Context, account *Account, isClaudeCode bool) bool {
+	if account == nil || account.Platform != PlatformAnthropic || isClaudeCode {
+		return false
+	}
+	if account.IsOAuth() {
+		return true
+	}
+	enabled, _, _, apiKeyAccountIDs := s.claudeOAuthSystemPromptInjectionSettings(ctx)
+	if !enabled {
+		return false
+	}
+	return claudeSystemPromptInjectionMatchesAPIKeyAccount(apiKeyAccountIDs, account)
 }
 
 // Forward 转发请求到Claude API
@@ -4697,6 +4756,14 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				passthroughBody = s.replaceModelInBody(passthroughBody, mappedModel)
 				logger.LegacyPrintf("service.gateway", "Passthrough model mapping: %s -> %s (account: %s)", parsed.Model, mappedModel, account.Name)
 				passthroughModel = mappedModel
+			}
+		}
+		isClaudeCode := IsClaudeCodeClient(ctx) || isClaudeCodeClient(c.GetHeader("User-Agent"), parsed.MetadataUserID)
+		if s.shouldApplyClaudeSystemPromptInjection(ctx, account, isClaudeCode) && !strings.Contains(strings.ToLower(passthroughModel), "haiku") {
+			systemPromptInjectionEnabled, systemPrompt, systemPromptBlocks, _ := s.claudeOAuthSystemPromptInjectionSettings(ctx)
+			if systemPromptInjectionEnabled {
+				systemRaw, _ := parsed.SystemValue()
+				passthroughBody = rewriteSystemForNonClaudeCodeWithPromptBlocks(passthroughBody, systemRaw, systemPrompt, systemPromptBlocks)
 			}
 		}
 		return s.forwardAnthropicAPIKeyPassthroughWithInput(ctx, c, account, anthropicPassthroughForwardInput{
@@ -4755,11 +4822,14 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// （长 system prompt 被替换为 ~45 tokens 的短 prompt，低于 Anthropic 1024 token
 	// 最低缓存门槛，导致系统级缓存失效）。
 	//
-	// 对于非 Claude Code 的第三方客户端（opencode 等），仍然走完整 mimicry。
+	// 对于非 Claude Code 的第三方客户端（opencode 等），OAuth 仍然走完整 mimicry。
+	// 管理员选中的 Anthropic API Key 账号只复用 system blocks/body 改写，认证和 beta
+	// 仍保持 API Key 模式。
 	isClaudeCode := IsClaudeCodeClient(ctx) || isClaudeCodeClient(c.GetHeader("User-Agent"), parsed.MetadataUserID)
 	shouldMimicClaudeCode := account.IsOAuth() && !isClaudeCode
+	shouldInjectClaudeSystemBlocks := s.shouldApplyClaudeSystemPromptInjection(ctx, account, isClaudeCode)
 
-	if shouldMimicClaudeCode {
+	if shouldInjectClaudeSystemBlocks {
 		// 与 Parrot 对齐：OAuth 账号无条件重写 system（即使客户端已发了 Claude Code
 		// 风格的 system prompt）。原因：第三方工具（opencode 等）会发 "You are Claude
 		// Code..." system prompt 但缺少 billing attribution block，导致 Anthropic
@@ -4768,7 +4838,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		systemRewritten := false
 		if !strings.Contains(strings.ToLower(reqModel), "haiku") {
 			systemRaw, _ := parsed.SystemValue()
-			systemPromptInjectionEnabled, systemPrompt, systemPromptBlocks := s.claudeOAuthSystemPromptInjectionSettings(ctx)
+			systemPromptInjectionEnabled, systemPrompt, systemPromptBlocks, _ := s.claudeOAuthSystemPromptInjectionSettings(ctx)
 			if systemPromptInjectionEnabled {
 				if err := replaceBody(rewriteSystemForNonClaudeCodeWithPromptBlocks(body, systemRaw, systemPrompt, systemPromptBlocks)); err != nil {
 					return nil, err
@@ -4781,7 +4851,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		// 未重写时（haiku / 注入开关关闭）剥离客户端 cache_control，与原有行为一致。
 		// 两种情况下 enforceCacheControlLimit 都会兜底处理上限。
 		normalizeOpts := claudeOAuthNormalizeOptions{stripSystemCacheControl: !systemRewritten}
-		if s.identityService != nil {
+		if account.IsOAuth() && s.identityService != nil {
 			fp, err := s.identityService.GetOrCreateFingerprint(ctx, account.ID, c.Request.Header)
 			if err == nil && fp != nil {
 				// metadata 透传开启时跳过 metadata 注入
@@ -5333,11 +5403,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	if reqStream {
 		streamResult, err := s.handleStreamingResponse(ctx, resp, c, account, startTime, originalModel, reqModel, shouldMimicClaudeCode)
 		if err != nil {
-			if err.Error() == "have error in stream" {
-				return nil, &UpstreamFailoverError{
-					StatusCode: 403,
-				}
-			}
+			// 流内错误已由 handleStreamingResponse 解析为结构化 *UpstreamFailoverError
+			// （携带真实状态码/响应体），直接交回 handler 处理 failover / 同账号重试。
 			return nil, err
 		}
 		usage = streamResult.usage
@@ -5683,6 +5750,9 @@ func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
 	}
 	if getHeaderRaw(req.Header, "anthropic-version") == "" {
 		setHeaderRaw(req.Header, "anthropic-version", "2023-06-01")
+	}
+	if getHeaderRaw(req.Header, "anthropic-beta") == "" && bodyHasClaudeCodeBillingBlock(body) {
+		setHeaderRaw(req.Header, "anthropic-beta", defaultAPIKeyBetaHeader(body))
 	}
 
 	return req, body, nil
@@ -6622,6 +6692,8 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		}
 	}
 
+	applyOAuthAccountHeaderRules(ctx, s.settingService, account, req)
+
 	// === DEBUG: 打印上游转发请求（headers + body 摘要），与 CLIENT_ORIGINAL 对比 ===
 	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD", req.Header, body, map[string]string{
 		"url":                 req.URL.String(),
@@ -6755,6 +6827,9 @@ func (s *GatewayService) getBetaHeader(modelID string, clientBetaHeader string) 
 }
 
 func requestNeedsBetaFeatures(body []byte) bool {
+	if bodyHasClaudeCodeBillingBlock(body) {
+		return true
+	}
 	tools := gjson.GetBytes(body, "tools")
 	if tools.Exists() && tools.IsArray() && len(tools.Array()) > 0 {
 		return true
@@ -6764,6 +6839,22 @@ func requestNeedsBetaFeatures(body []byte) bool {
 		return true
 	}
 	return false
+}
+
+func bodyHasClaudeCodeBillingBlock(body []byte) bool {
+	system := gjson.GetBytes(body, "system")
+	if !system.IsArray() {
+		return false
+	}
+	found := false
+	system.ForEach(func(_, block gjson.Result) bool {
+		if strings.Contains(block.Get("text").String(), "x-anthropic-billing-header:") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func defaultAPIKeyBetaHeader(body []byte) string {
@@ -6884,6 +6975,9 @@ func (s *GatewayService) computeFinalAnthropicBeta(
 	if clientBeta != "" {
 		return stripBetaTokensWithSet(clientBeta, effectiveDropSet), true
 	}
+	if bodyHasClaudeCodeBillingBlock(body) {
+		return stripBetaTokensWithSet(defaultAPIKeyBetaHeader(body), effectiveDropSet), true
+	}
 	if s.cfg != nil && s.cfg.Gateway.InjectBetaForAPIKey {
 		if requestNeedsBetaFeatures(body) {
 			if beta := defaultAPIKeyBetaHeader(body); beta != "" {
@@ -6939,6 +7033,13 @@ func (s *GatewayService) computeFinalCountTokensAnthropicBeta(
 	// API-key accounts
 	if clientBeta != "" {
 		return stripBetaTokensWithSet(clientBeta, effectiveDropSet), true
+	}
+	if bodyHasClaudeCodeBillingBlock(body) {
+		beta := defaultAPIKeyBetaHeader(body)
+		if !strings.Contains(beta, claude.BetaTokenCounting) {
+			beta += "," + claude.BetaTokenCounting
+		}
+		return stripBetaTokensWithSet(beta, effectiveDropSet), true
 	}
 	if s.cfg != nil && s.cfg.Gateway.InjectBetaForAPIKey {
 		if requestNeedsBetaFeatures(body) {
@@ -7483,6 +7584,108 @@ func extractUpstreamErrorCode(body []byte) string {
 	}
 
 	return ""
+}
+
+// anthropicErrorTypeToStatus 将 Anthropic 的 error.type 映射为对应的 HTTP 状态码。
+// 用于把"流内 SSE event:error"还原成真实状态码，避免一律伪装成 403。
+func anthropicErrorTypeToStatus(errType string, fallback int) int {
+	switch errType {
+	case "invalid_request_error":
+		return http.StatusBadRequest
+	case "authentication_error":
+		return http.StatusUnauthorized
+	case "permission_error":
+		return http.StatusForbidden
+	case "not_found_error":
+		return http.StatusNotFound
+	case "request_too_large":
+		return http.StatusRequestEntityTooLarge
+	case "rate_limit_error":
+		return http.StatusTooManyRequests
+	case "api_error":
+		return http.StatusInternalServerError
+	case "overloaded_error":
+		return 529
+	default:
+		return fallback
+	}
+}
+
+// isRetryableStreamErrorStatus 判断流内上游错误是否值得"先在同一账号上重试"。
+// 仅对明确的瞬时服务端错误（overloaded / api_error）启用同账号重试；
+// 故意不覆盖 429（直接换号更快）、也不覆盖 502（避免触发 TempUnschedule 临时封禁）。
+func isRetryableStreamErrorStatus(status int) bool {
+	switch status {
+	case 529, http.StatusInternalServerError:
+		return true
+	default:
+		return false
+	}
+}
+
+func shouldHandleStreamUpstreamAccountError(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusPaymentRequired:
+		return true
+	default:
+		return false
+	}
+}
+
+// buildStreamUpstreamFailoverError 把上游"HTTP 200 + 流内 event:error"解析为带真实状态码、
+// 真实响应体的 UpstreamFailoverError，交由 handler 走 failover / 同账号重试。
+func (s *GatewayService) buildStreamUpstreamFailoverError(ctx context.Context, c *gin.Context, account *Account, resp *http.Response, rawBody []byte, requestedModel string) *UpstreamFailoverError {
+	errType := strings.TrimSpace(gjson.GetBytes(rawBody, "error.type").String())
+	upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(rawBody)))
+	status := anthropicErrorTypeToStatus(errType, http.StatusBadGateway)
+
+	if len(rawBody) == 0 {
+		t := errType
+		if t == "" {
+			t = "api_error"
+		}
+		m := upstreamMsg
+		if m == "" {
+			m = "upstream stream error"
+		}
+		rawBody, _ = json.Marshal(map[string]any{
+			"type":  "error",
+			"error": map[string]string{"type": t, "message": m},
+		})
+	}
+
+	detail := ""
+	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+		maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
+		if maxBytes <= 0 {
+			maxBytes = 2048
+		}
+		detail = truncateString(string(rawBody), maxBytes)
+	}
+	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		Platform:           account.Platform,
+		AccountID:          account.ID,
+		AccountName:        account.Name,
+		UpstreamStatusCode: status,
+		UpstreamRequestID:  resp.Header.Get("x-request-id"),
+		Kind:               "stream_error",
+		Message:            upstreamMsg,
+		Detail:             detail,
+	})
+	logger.LegacyPrintf("service.gateway",
+		"[Forward] Upstream stream error (failover): Account=%d(%s) type=%s mapped_status=%d Body=%s",
+		account.ID, account.Name, errType, status, truncateString(string(rawBody), 1000))
+
+	if shouldHandleStreamUpstreamAccountError(status) {
+		s.rateLimitService.HandleUpstreamError(ctx, account, status, resp.Header, rawBody, requestedModel)
+	}
+
+	return &UpstreamFailoverError{
+		StatusCode:             status,
+		ResponseBody:           rawBody,
+		ResponseHeaders:        resp.Header,
+		RetryableOnSameAccount: isRetryableStreamErrorStatus(status),
+	}
 }
 
 func isCountTokensUnsupported404(statusCode int, body []byte) bool {
@@ -8119,7 +8322,10 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 					if clientDisconnected {
 						return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: true}, nil
 					}
-					return nil, err
+					// 上游以 HTTP 200 + 流内 event:error 形式下发错误（Anthropic OAuth 常见）。
+					// 解析真实错误类型/状态码，返回结构化 UpstreamFailoverError：
+					// 尚未写出字节时 handler 会 failover / 同账号重试，账号权限/认证类错误会同步触发调度侧处理。
+					return nil, s.buildStreamUpstreamFailoverError(ctx, c, account, resp, []byte(data), mappedModel)
 				}
 
 				for _, block := range outputBlocks {
@@ -9590,8 +9796,9 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 
 	isClaudeCodeCT := IsClaudeCodeClient(ctx) || isClaudeCodeClient(c.GetHeader("User-Agent"), parsed.MetadataUserID)
 	shouldMimicClaudeCode := account.IsOAuth() && !isClaudeCodeCT
+	shouldInjectClaudeSystemBlocks := s.shouldApplyClaudeSystemPromptInjection(ctx, account, isClaudeCodeCT)
 
-	if shouldMimicClaudeCode {
+	if shouldInjectClaudeSystemBlocks {
 		normalizeOpts := claudeOAuthNormalizeOptions{stripSystemCacheControl: true}
 		var normalizedBody []byte
 		normalizedBody, reqModel = normalizeClaudeOAuthRequestBody(body, reqModel, normalizeOpts)
@@ -10085,6 +10292,8 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 			}
 		}
 	}
+
+	applyOAuthAccountHeaderRules(ctx, s.settingService, account, req)
 
 	if c != nil && tokenType == "oauth" {
 		c.Set(claudeMimicDebugInfoKey, buildClaudeMimicDebugLine(req, body, account, tokenType, mimicClaudeCode))

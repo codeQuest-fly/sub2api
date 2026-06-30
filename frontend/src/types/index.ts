@@ -1204,6 +1204,7 @@ export interface CodexSessionImportResult {
 
 export type RedeemCodeType = 'balance' | 'concurrency' | 'subscription' | 'invitation'
 export type UsageRequestType = 'unknown' | 'sync' | 'stream' | 'ws_v2'
+export type UsageRequestStatus = 'all' | 'success' | 'error'
 export type ImageSizeSource = 'output' | 'input' | 'default' | 'legacy'
 export type ImageSizeBreakdown = Record<string, number>
 
@@ -1294,6 +1295,77 @@ export interface AdminUsageLog extends UsageLog {
 
   // 最小账号信息（仅管理员接口返回）
   account?: UsageLogAccountSummary
+}
+
+export interface UsageRequestLog {
+  id: number
+  kind: 'success' | 'error'
+  created_at: string
+  request_id: string
+  model: string
+  service_tier?: string | null
+  reasoning_effort?: string | null
+  requested_model?: string | null
+  upstream_model?: string | null
+  model_mapping_chain?: string | null
+  inbound_endpoint?: string | null
+  upstream_endpoint?: string | null
+  request_type?: UsageRequestType
+  stream: boolean
+  openai_ws_mode?: boolean
+  duration_ms?: number | null
+  first_token_ms?: number | null
+  input_tokens: number
+  output_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  cache_creation_5m_tokens: number
+  cache_creation_1h_tokens: number
+  image_output_tokens: number
+  image_output_cost: number
+  input_cost: number
+  output_cost: number
+  cache_creation_cost: number
+  cache_read_cost: number
+  total_cost: number
+  actual_cost: number
+  rate_multiplier: number
+  billing_type: number
+  billing_mode?: string | null
+  image_count: number
+  image_size?: string | null
+  image_input_size?: string | null
+  image_output_size?: string | null
+  image_size_source?: ImageSizeSource | null
+  image_size_breakdown?: ImageSizeBreakdown | null
+  cache_ttl_overridden: boolean
+  status_code?: number | null
+  upstream_status_code?: number | null
+  error_id?: number | null
+  error_category?: string | null
+  error_message?: string | null
+  message?: string | null
+  error_type?: string | null
+  severity?: string | null
+  error_body_available?: boolean
+  user_id?: number | null
+  user_email?: string | null
+  api_key_id?: number | null
+  api_key_name?: string | null
+  api_key_deleted?: boolean
+  account_id?: number | null
+  account_name?: string | null
+  account_rate_multiplier?: number | null
+  account_stats_cost?: number | null
+  group_id?: number | null
+  group_name?: string | null
+  platform?: string | null
+  ip_address?: string | null
+  user_agent?: string | null
+  user?: User
+  api_key?: ApiKey
+  account?: UsageLogAccountSummary
+  group?: Group
 }
 
 export interface UsageCleanupFilters {
@@ -1645,6 +1717,7 @@ export interface UserErrorListParams {
 export interface UsageQueryParams {
   page?: number
   page_size?: number
+  status?: UsageRequestStatus
   api_key_id?: number
   user_id?: number
   account_id?: number

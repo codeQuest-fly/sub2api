@@ -23,27 +23,31 @@ func TestSettingService_GetClaudeOAuthSystemPromptInjectionSettings(t *testing.T
 		resetGatewayForwardingSettingsCacheForTest(t)
 		svc := NewSettingService(&gatewayTTLSettingRepo{data: map[string]string{}}, &config.Config{})
 
-		enabled, prompt, blocks := svc.GetClaudeOAuthSystemPromptInjectionSettings(context.Background())
+		enabled, prompt, blocks, apiKeyAccountIDs := svc.GetClaudeOAuthSystemPromptInjectionSettings(context.Background())
 
 		require.True(t, enabled)
 		require.Empty(t, prompt)
 		require.Empty(t, blocks)
+		require.Empty(t, apiKeyAccountIDs)
 	})
 
 	t.Run("uses configured switch prompt and blocks", func(t *testing.T) {
 		resetGatewayForwardingSettingsCacheForTest(t)
 		const customPrompt = "custom prompt\n\nkeep spacing"
 		const customBlocks = `[{"type":"text","text":"custom block","cache_control":true}]`
+		const apiKeyAccountIDs = `[101,202]`
 		svc := NewSettingService(&gatewayTTLSettingRepo{data: map[string]string{
-			SettingKeyEnableClaudeOAuthSystemPromptInjection: "false",
-			SettingKeyClaudeOAuthSystemPrompt:                customPrompt,
-			SettingKeyClaudeOAuthSystemPromptBlocks:          customBlocks,
+			SettingKeyEnableClaudeOAuthSystemPromptInjection:           "false",
+			SettingKeyClaudeOAuthSystemPrompt:                          customPrompt,
+			SettingKeyClaudeOAuthSystemPromptBlocks:                    customBlocks,
+			SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs: apiKeyAccountIDs,
 		}}, &config.Config{})
 
-		enabled, prompt, blocks := svc.GetClaudeOAuthSystemPromptInjectionSettings(context.Background())
+		enabled, prompt, blocks, gotAPIKeyAccountIDs := svc.GetClaudeOAuthSystemPromptInjectionSettings(context.Background())
 
 		require.False(t, enabled)
 		require.Equal(t, customPrompt, prompt)
 		require.Equal(t, customBlocks, blocks)
+		require.Equal(t, apiKeyAccountIDs, gotAPIKeyAccountIDs)
 	})
 }

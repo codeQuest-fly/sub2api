@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ type UsageHandler struct {
 	usageService   *service.UsageService
 	apiKeyService  *service.APIKeyService
 	adminService   service.AdminService
+	opsService     *service.OpsService
 	cleanupService *service.UsageCleanupService
 }
 
@@ -32,12 +34,14 @@ func NewUsageHandler(
 	usageService *service.UsageService,
 	apiKeyService *service.APIKeyService,
 	adminService service.AdminService,
+	opsService *service.OpsService,
 	cleanupService *service.UsageCleanupService,
 ) *UsageHandler {
 	return &UsageHandler{
 		usageService:   usageService,
 		apiKeyService:  apiKeyService,
 		adminService:   adminService,
+		opsService:     opsService,
 		cleanupService: cleanupService,
 	}
 }
@@ -197,6 +201,116 @@ func (h *UsageHandler) List(c *gin.Context) {
 		out = append(out, *dto.UsageLogFromServiceAdmin(&records[i]))
 	}
 	response.Paginated(c, out, result.Total, page, pageSize)
+}
+
+func parseAdminUsageRequestDetailFilter(c *gin.Context, page, pageSize int) (*service.OpsRequestDetailFilter, error) {
+	filter := &service.OpsRequestDetailFilter{
+		Page:     page,
+		PageSize: pageSize,
+		Kind:     normalizeUsageRequestStatus(c.Query("status")),
+		Model:    strings.TrimSpace(c.Query("model")),
+		Query:    strings.TrimSpace(c.Query("q")),
+		Sort:     strings.TrimSpace(c.Query("sort")),
+	}
+
+	userTZ := c.Query("timezone")
+	if startDateStr := c.Query("start_date"); startDateStr != "" {
+		t, err := timezone.ParseInUserLocation("2006-01-02", startDateStr, userTZ)
+		if err != nil {
+			return nil, fmt.Errorf("Invalid start_date format, use YYYY-MM-DD")
+		}
+		filter.StartTime = &t
+	}
+	if endDateStr := c.Query("end_date"); endDateStr != "" {
+		t, err := timezone.ParseInUserLocation("2006-01-02", endDateStr, userTZ)
+		if err != nil {
+			return nil, fmt.Errorf("Invalid end_date format, use YYYY-MM-DD")
+		}
+		t = t.AddDate(0, 0, 1)
+		filter.EndTime = &t
+	}
+
+	if v := strings.TrimSpace(c.Query("user_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("Invalid user_id")
+		}
+		filter.UserID = &id
+	}
+	if v := strings.TrimSpace(c.Query("api_key_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("Invalid api_key_id")
+		}
+		filter.APIKeyID = &id
+	}
+	if v := strings.TrimSpace(c.Query("account_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("Invalid account_id")
+		}
+		filter.AccountID = &id
+	}
+	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, fmt.Errorf("Invalid group_id")
+		}
+		filter.GroupID = &id
+	}
+	if v := strings.TrimSpace(c.Query("request_type")); v != "" {
+		parsed, err := service.ParseUsageRequestType(v)
+		if err != nil {
+			return nil, err
+		}
+		value := int16(parsed)
+		filter.RequestType = &value
+	}
+	return filter, nil
+}
+
+func normalizeUsageRequestStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "all":
+		return "all"
+	case string(service.OpsRequestKindSuccess):
+		return string(service.OpsRequestKindSuccess)
+	case string(service.OpsRequestKindError):
+		return string(service.OpsRequestKindError)
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+// ListRequests handles listing successful and failed request records together.
+// GET /api/v1/admin/usage/requests
+func (h *UsageHandler) ListRequests(c *gin.Context) {
+	if h.opsService == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Ops service not available")
+		return
+	}
+
+	page, pageSize := response.ParsePagination(c)
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	filter, err := parseAdminUsageRequestDetailFilter(c, page, pageSize)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+
+	result, err := h.opsService.ListRequestDetails(c.Request.Context(), filter)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "invalid") {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Paginated(c, result.Items, result.Total, result.Page, result.PageSize)
 }
 
 // Stats handles getting usage statistics with filters

@@ -200,7 +200,7 @@ func (s *antigravitySettingRepoStub) Set(ctx context.Context, key, value string)
 }
 
 func (s *antigravitySettingRepoStub) GetMultiple(ctx context.Context, keys []string) (map[string]string, error) {
-	panic("unexpected GetMultiple call")
+	return map[string]string{}, nil
 }
 
 func (s *antigravitySettingRepoStub) SetMultiple(ctx context.Context, settings map[string]string) error {

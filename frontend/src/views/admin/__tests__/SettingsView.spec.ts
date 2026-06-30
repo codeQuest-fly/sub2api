@@ -22,6 +22,8 @@ const {
   updateProvider,
   createProvider,
   deleteProvider,
+  getAccountById,
+  listAccounts,
   fetchPublicSettings,
   adminSettingsFetch,
   showError,
@@ -44,6 +46,8 @@ const {
   updateProvider: vi.fn(),
   createProvider: vi.fn(),
   deleteProvider: vi.fn(),
+  getAccountById: vi.fn(),
+  listAccounts: vi.fn(),
   fetchPublicSettings: vi.fn(),
   adminSettingsFetch: vi.fn(),
   showError: vi.fn(),
@@ -78,6 +82,10 @@ vi.mock("@/api", () => ({
       updateProvider,
       createProvider,
       deleteProvider,
+    },
+    accounts: {
+      getById: getAccountById,
+      list: listAccounts,
     },
   },
 }));
@@ -381,6 +389,7 @@ const baseSettingsResponse = {
   enable_claude_oauth_system_prompt_injection: true,
   claude_oauth_system_prompt: "",
   claude_oauth_system_prompt_blocks: "",
+  claude_oauth_system_prompt_injection_api_key_account_ids: "[]",
   enable_anthropic_cache_ttl_1h_injection: false,
   rewrite_message_cache_control: false,
   antigravity_user_agent_version: "",
@@ -495,6 +504,8 @@ describe("admin SettingsView payment visible method controls", () => {
     updateProvider.mockReset();
     createProvider.mockReset();
     deleteProvider.mockReset();
+    getAccountById.mockReset();
+    listAccounts.mockReset();
     fetchPublicSettings.mockReset();
     adminSettingsFetch.mockReset();
     showError.mockReset();
@@ -502,6 +513,8 @@ describe("admin SettingsView payment visible method controls", () => {
     localeRef.value = "zh-CN";
 
     getSettings.mockResolvedValue({ ...baseSettingsResponse });
+    getAccountById.mockRejectedValue(new Error("not found"));
+    listAccounts.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 });
     updateSettings.mockImplementation(async (payload) => ({
       ...baseSettingsResponse,
       ...payload,
@@ -681,6 +694,32 @@ describe("admin SettingsView payment visible method controls", () => {
     ]);
   });
 
+  it("submits selected Claude API key system prompt injection accounts", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      claude_oauth_system_prompt_injection_api_key_account_ids: "[42]",
+    });
+    getAccountById.mockResolvedValueOnce({
+      id: 42,
+      name: "anthropic-api-key-prod",
+      platform: "anthropic",
+      type: "apikey",
+    });
+
+    const wrapper = mountView();
+
+    await flushPromises();
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(getAccountById).toHaveBeenCalledWith(42);
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        claude_oauth_system_prompt_injection_api_key_account_ids: "[42]",
+      }),
+    );
+  });
+
   it("submits Antigravity user agent version gateway setting", async () => {
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,
@@ -814,6 +853,8 @@ describe("admin SettingsView wechat connect controls", () => {
     updateProvider.mockReset();
     createProvider.mockReset();
     deleteProvider.mockReset();
+    getAccountById.mockReset();
+    listAccounts.mockReset();
     fetchPublicSettings.mockReset();
     adminSettingsFetch.mockReset();
     showError.mockReset();
@@ -823,6 +864,8 @@ describe("admin SettingsView wechat connect controls", () => {
       ...baseSettingsResponse,
       payment_visible_method_wxpay_source: "official_wxpay",
     });
+    getAccountById.mockRejectedValue(new Error("not found"));
+    listAccounts.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 });
     updateSettings.mockImplementation(async (payload) => ({
       ...baseSettingsResponse,
       payment_visible_method_wxpay_source: "official_wxpay",
@@ -1060,6 +1103,8 @@ describe("admin SettingsView platform quota matrix", () => {
     updateProvider.mockReset();
     createProvider.mockReset();
     deleteProvider.mockReset();
+    getAccountById.mockReset();
+    listAccounts.mockReset();
     fetchPublicSettings.mockReset();
     adminSettingsFetch.mockReset();
     showError.mockReset();
@@ -1067,6 +1112,8 @@ describe("admin SettingsView platform quota matrix", () => {
     localeRef.value = "zh-CN";
 
     getSettings.mockResolvedValue({ ...baseSettingsResponse });
+    getAccountById.mockRejectedValue(new Error("not found"));
+    listAccounts.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 });
     updateSettings.mockImplementation(async (payload) => ({
       ...baseSettingsResponse,
       ...payload,

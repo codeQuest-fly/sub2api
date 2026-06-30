@@ -95,7 +95,7 @@ func (s *GatewayService) ForwardAsResponses(
 	isClaudeCode := false
 	shouldMimicClaudeCode := account.IsOAuth() && !isClaudeCode
 
-	if shouldMimicClaudeCode {
+	if s.shouldApplyClaudeSystemPromptInjection(ctx, account, isClaudeCode) {
 		anthropicBody = s.applyClaudeCodeOAuthMimicryToBody(ctx, c, account, anthropicBody, anthropicReq.System, mappedModel)
 	}
 

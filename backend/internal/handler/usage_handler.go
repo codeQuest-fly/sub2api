@@ -159,6 +159,80 @@ func (h *UsageHandler) List(c *gin.Context) {
 	response.Paginated(c, out, result.Total, page, pageSize)
 }
 
+// ListRequests handles listing successful and failed request records together.
+// GET /api/v1/usage/requests
+func (h *UsageHandler) ListRequests(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok {
+		response.Unauthorized(c, "User not authenticated")
+		return
+	}
+	if h.opsService == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Ops service not available")
+		return
+	}
+
+	page, pageSize := response.ParsePagination(c)
+	if pageSize > 100 {
+		pageSize = 100
+	}
+
+	filter, err := parseUsageRequestDetailFilter(c, page, pageSize)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+
+	uid := subject.UserID
+	filter.UserID = &uid
+	filter.MatchDeletedKeyOwner = true
+	filter.Query = ""
+	filter.AccountID = nil
+	filter.GroupID = nil
+	filter.Platform = ""
+	if filter.Kind == "" || filter.Kind == "all" {
+		filter.Kind = "all"
+	}
+
+	// End-user error visibility is opt-in. When disabled, keep the unified
+	// endpoint useful by returning only successful usage rows.
+	if h.settingService == nil || !h.settingService.IsUserErrorViewAllowed(c.Request.Context()) {
+		if strings.EqualFold(strings.TrimSpace(filter.Kind), string(service.OpsRequestKindError)) {
+			response.Paginated(c, []*service.OpsRequestDetail{}, 0, page, pageSize)
+			return
+		}
+		filter.Kind = string(service.OpsRequestKindSuccess)
+	}
+
+	result, err := h.opsService.ListRequestDetails(c.Request.Context(), filter)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "invalid") {
+			response.BadRequest(c, err.Error())
+			return
+		}
+		response.ErrorFrom(c, err)
+		return
+	}
+	for _, item := range result.Items {
+		redactUserUsageRequestLog(item)
+	}
+	response.Paginated(c, result.Items, result.Total, result.Page, result.PageSize)
+}
+
+func redactUserUsageRequestLog(item *service.OpsRequestDetail) {
+	if item == nil {
+		return
+	}
+	item.UserEmail = ""
+	item.AccountID = nil
+	item.AccountName = ""
+	item.Platform = ""
+	item.UpstreamModel = ""
+	item.UpstreamEndpoint = ""
+	item.UserAgent = nil
+	item.IPAddress = nil
+}
+
 // ListErrors handles listing the current user's failed requests (redacted).
 // GET /api/v1/usage/errors
 func (h *UsageHandler) ListErrors(c *gin.Context) {
@@ -239,6 +313,102 @@ func (h *UsageHandler) ListErrors(c *gin.Context) {
 		return
 	}
 	response.Paginated(c, result.Items, int64(result.Total), result.Page, result.PageSize)
+}
+
+func parseUsageRequestDetailFilter(c *gin.Context, page, pageSize int) (*service.OpsRequestDetailFilter, error) {
+	filter := &service.OpsRequestDetailFilter{
+		Page:     page,
+		PageSize: pageSize,
+		Kind:     normalizeUsageRequestStatus(c.Query("status")),
+		Model:    strings.TrimSpace(c.Query("model")),
+		Query:    strings.TrimSpace(c.Query("q")),
+		Sort:     strings.TrimSpace(c.Query("sort")),
+	}
+
+	if filter.Kind == "all" {
+		filter.Kind = "all"
+	}
+
+	userTZ := c.Query("timezone")
+	if startDateStr := c.Query("start_date"); startDateStr != "" {
+		t, err := timezone.ParseInUserLocation("2006-01-02", startDateStr, userTZ)
+		if err != nil {
+			return nil, err
+		}
+		filter.StartTime = &t
+	}
+	if endDateStr := c.Query("end_date"); endDateStr != "" {
+		t, err := timezone.ParseInUserLocation("2006-01-02", endDateStr, userTZ)
+		if err != nil {
+			return nil, err
+		}
+		t = t.AddDate(0, 0, 1)
+		filter.EndTime = &t
+	}
+
+	if v := strings.TrimSpace(c.Query("api_key_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id < 0 {
+			return nil, errInvalidQuery("Invalid api_key_id")
+		}
+		if id > 0 {
+			filter.APIKeyID = &id
+		}
+	}
+	if v := strings.TrimSpace(c.Query("user_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id < 0 {
+			return nil, errInvalidQuery("Invalid user_id")
+		}
+		if id > 0 {
+			filter.UserID = &id
+		}
+	}
+	if v := strings.TrimSpace(c.Query("account_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id < 0 {
+			return nil, errInvalidQuery("Invalid account_id")
+		}
+		if id > 0 {
+			filter.AccountID = &id
+		}
+	}
+	if v := strings.TrimSpace(c.Query("group_id")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id < 0 {
+			return nil, errInvalidQuery("Invalid group_id")
+		}
+		if id > 0 {
+			filter.GroupID = &id
+		}
+	}
+	if requestTypeStr := strings.TrimSpace(c.Query("request_type")); requestTypeStr != "" {
+		parsed, err := service.ParseUsageRequestType(requestTypeStr)
+		if err != nil {
+			return nil, err
+		}
+		value := int16(parsed)
+		filter.RequestType = &value
+	}
+
+	return filter, nil
+}
+
+type errInvalidQuery string
+
+func (e errInvalidQuery) Error() string { return string(e) }
+
+func normalizeUsageRequestStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "all":
+		return "all"
+	case string(service.OpsRequestKindSuccess):
+		return string(service.OpsRequestKindSuccess)
+	case string(service.OpsRequestKindError), "failed", "fail":
+		return string(service.OpsRequestKindError)
+	default:
+		return raw
+	}
 }
 
 // GetErrorDetail handles fetching one of the current user's failed-request details (redacted).

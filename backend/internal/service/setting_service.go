@@ -103,15 +103,17 @@ const backendModeDBTimeout = 5 * time.Second
 
 // cachedGatewayForwardingSettings 缓存网关转发行为设置（进程内缓存，60s TTL）
 type cachedGatewayForwardingSettings struct {
-	fingerprintUnification           bool
-	metadataPassthrough              bool
-	cchSigning                       bool
-	claudeOAuthSystemPromptInjection bool
-	claudeOAuthSystemPrompt          string
-	claudeOAuthSystemPromptBlocks    string
-	anthropicCacheTTL1hInjection     bool
-	rewriteMessageCacheControl       bool
-	expiresAt                        int64 // unix nano
+	fingerprintUnification                           bool
+	metadataPassthrough                              bool
+	cchSigning                                       bool
+	claudeOAuthSystemPromptInjection                 bool
+	claudeOAuthSystemPrompt                          string
+	claudeOAuthSystemPromptBlocks                    string
+	claudeOAuthSystemPromptInjectionAPIKeyAccountIDs string
+	oauthAccountHeaderRules                          string
+	anthropicCacheTTL1hInjection                     bool
+	rewriteMessageCacheControl                       bool
+	expiresAt                                        int64 // unix nano
 }
 
 var gatewayForwardingCache atomic.Value // *cachedGatewayForwardingSettings
@@ -1918,6 +1920,14 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		return nil, err
 	}
 	updates[SettingKeyClaudeOAuthSystemPromptBlocks] = settings.ClaudeOAuthSystemPromptBlocks
+	if err := ValidateClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs(settings.ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs); err != nil {
+		return nil, err
+	}
+	updates[SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs] = strings.TrimSpace(settings.ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs)
+	if err := ValidateOAuthAccountHeaderRulesConfig(settings.OAuthAccountHeaderRules); err != nil {
+		return nil, err
+	}
+	updates[SettingKeyOAuthAccountHeaderRules] = strings.TrimSpace(settings.OAuthAccountHeaderRules)
 	updates[SettingKeyEnableAnthropicCacheTTL1hInjection] = strconv.FormatBool(settings.EnableAnthropicCacheTTL1hInjection)
 	updates[SettingKeyRewriteMessageCacheControl] = strconv.FormatBool(settings.RewriteMessageCacheControl)
 	updates[SettingKeyAntigravityUserAgentVersion] = antigravity.NormalizeUserAgentVersion(settings.AntigravityUserAgentVersion)
@@ -2044,15 +2054,17 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 	})
 	gatewayForwardingSF.Forget("gateway_forwarding")
 	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{
-		fingerprintUnification:           settings.EnableFingerprintUnification,
-		metadataPassthrough:              settings.EnableMetadataPassthrough,
-		cchSigning:                       settings.EnableCCHSigning,
-		claudeOAuthSystemPromptInjection: settings.EnableClaudeOAuthSystemPromptInjection,
-		claudeOAuthSystemPrompt:          settings.ClaudeOAuthSystemPrompt,
-		claudeOAuthSystemPromptBlocks:    settings.ClaudeOAuthSystemPromptBlocks,
-		anthropicCacheTTL1hInjection:     settings.EnableAnthropicCacheTTL1hInjection,
-		rewriteMessageCacheControl:       settings.RewriteMessageCacheControl,
-		expiresAt:                        time.Now().Add(gatewayForwardingCacheTTL).UnixNano(),
+		fingerprintUnification:                           settings.EnableFingerprintUnification,
+		metadataPassthrough:                              settings.EnableMetadataPassthrough,
+		cchSigning:                                       settings.EnableCCHSigning,
+		claudeOAuthSystemPromptInjection:                 settings.EnableClaudeOAuthSystemPromptInjection,
+		claudeOAuthSystemPrompt:                          settings.ClaudeOAuthSystemPrompt,
+		claudeOAuthSystemPromptBlocks:                    settings.ClaudeOAuthSystemPromptBlocks,
+		claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: settings.ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
+		oauthAccountHeaderRules:                          settings.OAuthAccountHeaderRules,
+		anthropicCacheTTL1hInjection:                     settings.EnableAnthropicCacheTTL1hInjection,
+		rewriteMessageCacheControl:                       settings.RewriteMessageCacheControl,
+		expiresAt:                                        time.Now().Add(gatewayForwardingCacheTTL).UnixNano(),
 	})
 	s.antigravityUAVersionSF.Forget("antigravity_user_agent_version")
 	antigravityUserAgentVersion := antigravity.NormalizeUserAgentVersion(settings.AntigravityUserAgentVersion)
@@ -2258,6 +2270,8 @@ func (s *SettingService) IsBackendModeEnabled(ctx context.Context) bool {
 type gatewayForwardingSettingsResult struct {
 	fp, mp, cch, claudeOAuthSystemPromptInjection, cacheTTL1h, rewriteMessageCacheControl bool
 	claudeOAuthSystemPrompt, claudeOAuthSystemPromptBlocks                                string
+	claudeOAuthSystemPromptInjectionAPIKeyAccountIDs                                      string
+	oauthAccountHeaderRules                                                               string
 }
 
 func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context) gatewayForwardingSettingsResult {
@@ -2270,8 +2284,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 				claudeOAuthSystemPromptInjection: cached.claudeOAuthSystemPromptInjection,
 				claudeOAuthSystemPrompt:          cached.claudeOAuthSystemPrompt,
 				claudeOAuthSystemPromptBlocks:    cached.claudeOAuthSystemPromptBlocks,
-				cacheTTL1h:                       cached.anthropicCacheTTL1hInjection,
-				rewriteMessageCacheControl:       cached.rewriteMessageCacheControl,
+				claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: cached.claudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
+				oauthAccountHeaderRules:                          cached.oauthAccountHeaderRules,
+				cacheTTL1h:                                       cached.anthropicCacheTTL1hInjection,
+				rewriteMessageCacheControl:                       cached.rewriteMessageCacheControl,
 			}
 		}
 	}
@@ -2285,8 +2301,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 					claudeOAuthSystemPromptInjection: cached.claudeOAuthSystemPromptInjection,
 					claudeOAuthSystemPrompt:          cached.claudeOAuthSystemPrompt,
 					claudeOAuthSystemPromptBlocks:    cached.claudeOAuthSystemPromptBlocks,
-					cacheTTL1h:                       cached.anthropicCacheTTL1hInjection,
-					rewriteMessageCacheControl:       cached.rewriteMessageCacheControl,
+					claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: cached.claudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
+					oauthAccountHeaderRules:                          cached.oauthAccountHeaderRules,
+					cacheTTL1h:                                       cached.anthropicCacheTTL1hInjection,
+					rewriteMessageCacheControl:                       cached.rewriteMessageCacheControl,
 				}, nil
 			}
 		}
@@ -2299,6 +2317,8 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			SettingKeyEnableClaudeOAuthSystemPromptInjection,
 			SettingKeyClaudeOAuthSystemPrompt,
 			SettingKeyClaudeOAuthSystemPromptBlocks,
+			SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
+			SettingKeyOAuthAccountHeaderRules,
 			SettingKeyEnableAnthropicCacheTTL1hInjection,
 			SettingKeyRewriteMessageCacheControl,
 		})
@@ -2327,21 +2347,25 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 		}
 		systemPrompt := values[SettingKeyClaudeOAuthSystemPrompt]
 		systemPromptBlocks := values[SettingKeyClaudeOAuthSystemPromptBlocks]
+		systemPromptInjectionAPIKeyAccountIDs := values[SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs]
+		oauthAccountHeaderRules := values[SettingKeyOAuthAccountHeaderRules]
 		cacheTTL1h := values[SettingKeyEnableAnthropicCacheTTL1hInjection] == "true"
 		rewriteMessageCacheControl := s.defaultRewriteMessageCacheControl()
 		if v, ok := values[SettingKeyRewriteMessageCacheControl]; ok && v != "" {
 			rewriteMessageCacheControl = v == "true"
 		}
 		gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{
-			fingerprintUnification:           fp,
-			metadataPassthrough:              mp,
-			cchSigning:                       cch,
-			claudeOAuthSystemPromptInjection: systemPromptInjection,
-			claudeOAuthSystemPrompt:          systemPrompt,
-			claudeOAuthSystemPromptBlocks:    systemPromptBlocks,
-			anthropicCacheTTL1hInjection:     cacheTTL1h,
-			rewriteMessageCacheControl:       rewriteMessageCacheControl,
-			expiresAt:                        time.Now().Add(gatewayForwardingCacheTTL).UnixNano(),
+			fingerprintUnification:                           fp,
+			metadataPassthrough:                              mp,
+			cchSigning:                                       cch,
+			claudeOAuthSystemPromptInjection:                 systemPromptInjection,
+			claudeOAuthSystemPrompt:                          systemPrompt,
+			claudeOAuthSystemPromptBlocks:                    systemPromptBlocks,
+			claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: systemPromptInjectionAPIKeyAccountIDs,
+			oauthAccountHeaderRules:                          oauthAccountHeaderRules,
+			anthropicCacheTTL1hInjection:                     cacheTTL1h,
+			rewriteMessageCacheControl:                       rewriteMessageCacheControl,
+			expiresAt:                                        time.Now().Add(gatewayForwardingCacheTTL).UnixNano(),
 		})
 		return gatewayForwardingSettingsResult{
 			fp:                               fp,
@@ -2350,8 +2374,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			claudeOAuthSystemPromptInjection: systemPromptInjection,
 			claudeOAuthSystemPrompt:          systemPrompt,
 			claudeOAuthSystemPromptBlocks:    systemPromptBlocks,
-			cacheTTL1h:                       cacheTTL1h,
-			rewriteMessageCacheControl:       rewriteMessageCacheControl,
+			claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: systemPromptInjectionAPIKeyAccountIDs,
+			oauthAccountHeaderRules:                          oauthAccountHeaderRules,
+			cacheTTL1h:                                       cacheTTL1h,
+			rewriteMessageCacheControl:                       rewriteMessageCacheControl,
 		}, nil
 	})
 	if r, ok := val.(gatewayForwardingSettingsResult); ok {
@@ -2381,9 +2407,13 @@ func (s *SettingService) IsRewriteMessageCacheControlEnabled(ctx context.Context
 // GetClaudeOAuthSystemPromptInjectionSettings returns the Claude OAuth mimic
 // system block switch, legacy custom expansion prompt, and configurable blocks JSON.
 // Empty values mean use the built-in Claude Code default blocks.
-func (s *SettingService) GetClaudeOAuthSystemPromptInjectionSettings(ctx context.Context) (enabled bool, prompt string, blocks string) {
+func (s *SettingService) GetClaudeOAuthSystemPromptInjectionSettings(ctx context.Context) (enabled bool, prompt string, blocks string, apiKeyAccountIDs string) {
 	result := s.getGatewayForwardingSettingsCached(ctx)
-	return result.claudeOAuthSystemPromptInjection, result.claudeOAuthSystemPrompt, result.claudeOAuthSystemPromptBlocks
+	return result.claudeOAuthSystemPromptInjection, result.claudeOAuthSystemPrompt, result.claudeOAuthSystemPromptBlocks, result.claudeOAuthSystemPromptInjectionAPIKeyAccountIDs
+}
+
+func (s *SettingService) GetOAuthAccountHeaderRules(ctx context.Context) string {
+	return s.getGatewayForwardingSettingsCached(ctx).oauthAccountHeaderRules
 }
 
 // IsEmailVerifyEnabled 检查是否开启邮件验证
@@ -2867,16 +2897,18 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyMaxClaudeCodeVersion: "",
 
 		// 分组隔离（默认不允许未分组 Key 调度）
-		SettingKeyAllowUngroupedKeyScheduling:        "false",
-		SettingKeyEnableAnthropicCacheTTL1hInjection: "false",
-		SettingKeyRewriteMessageCacheControl:         strconv.FormatBool(s.defaultRewriteMessageCacheControl()),
-		SettingKeyAntigravityUserAgentVersion:        "",
-		SettingKeyOpenAICodexUserAgent:               "",
-		SettingPaymentVisibleMethodAlipaySource:      "",
-		SettingPaymentVisibleMethodWxpaySource:       "",
-		SettingPaymentVisibleMethodAlipayEnabled:     "false",
-		SettingPaymentVisibleMethodWxpayEnabled:      "false",
-		openAIAdvancedSchedulerSettingKey:            "false",
+		SettingKeyAllowUngroupedKeyScheduling:                      "false",
+		SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs: "[]",
+		SettingKeyEnableAnthropicCacheTTL1hInjection:               "false",
+		SettingKeyRewriteMessageCacheControl:                       strconv.FormatBool(s.defaultRewriteMessageCacheControl()),
+		SettingKeyAntigravityUserAgentVersion:                      "",
+		SettingKeyOpenAICodexUserAgent:                             "",
+		SettingKeyOAuthAccountHeaderRules:                          "[]",
+		SettingPaymentVisibleMethodAlipaySource:                    "",
+		SettingPaymentVisibleMethodWxpaySource:                     "",
+		SettingPaymentVisibleMethodAlipayEnabled:                   "false",
+		SettingPaymentVisibleMethodWxpayEnabled:                    "false",
+		openAIAdvancedSchedulerSettingKey:                          "false",
 
 		SettingKeyAllowUserViewErrorRequests: "false",
 	}
@@ -3394,6 +3426,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	}
 	result.ClaudeOAuthSystemPrompt = settings[SettingKeyClaudeOAuthSystemPrompt]
 	result.ClaudeOAuthSystemPromptBlocks = settings[SettingKeyClaudeOAuthSystemPromptBlocks]
+	result.ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs = settings[SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs]
 	result.EnableAnthropicCacheTTL1hInjection = settings[SettingKeyEnableAnthropicCacheTTL1hInjection] == "true"
 	if v, ok := settings[SettingKeyRewriteMessageCacheControl]; ok && v != "" {
 		result.RewriteMessageCacheControl = v == "true"
@@ -3403,6 +3436,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.AntigravityUserAgentVersion = antigravity.NormalizeUserAgentVersion(settings[SettingKeyAntigravityUserAgentVersion])
 	result.OpenAICodexUserAgent = strings.TrimSpace(settings[SettingKeyOpenAICodexUserAgent])
 	result.OpenAIAllowClaudeCodeCodexPlugin = settings[SettingKeyOpenAIAllowClaudeCodeCodexPlugin] == "true"
+	result.OAuthAccountHeaderRules = settings[SettingKeyOAuthAccountHeaderRules]
 
 	// Web search emulation: quick enabled check from the JSON config
 	if raw := settings[SettingKeyWebSearchEmulationConfig]; raw != "" {

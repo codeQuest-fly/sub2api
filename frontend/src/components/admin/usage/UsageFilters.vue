@@ -84,6 +84,11 @@
           <Select v-model="filters.model" :options="modelOptions" searchable @change="emitChange" />
         </div>
 
+        <div class="w-full sm:w-auto sm:min-w-[160px]">
+          <label class="input-label">{{ t('usage.requestStatus') }}</label>
+          <Select v-model="filters.status" :options="requestStatusOptions" @change="emitChange" />
+        </div>
+
         <!-- Account Filter -->
         <div ref="accountSearchRef" class="usage-filter-dropdown relative w-full sm:w-auto sm:min-w-[220px]">
           <label class="input-label">{{ t('admin.usage.account') }}</label>
@@ -234,6 +239,12 @@ const requestTypeOptions = ref<SelectOption[]>([
   { value: 'ws_v2', label: t('usage.ws') },
   { value: 'stream', label: t('usage.stream') },
   { value: 'sync', label: t('usage.sync') }
+])
+
+const requestStatusOptions = ref<SelectOption[]>([
+  { value: 'all', label: t('usage.requestStatusAll') },
+  { value: 'success', label: t('usage.requestStatusSuccess') },
+  { value: 'error', label: t('usage.requestStatusError') }
 ])
 
 const billingTypeOptions = ref<SelectOption[]>([

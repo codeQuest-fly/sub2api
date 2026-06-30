@@ -975,6 +975,12 @@ export default {
     imageUnit: '张',
     userAgent: 'User-Agent',
     tabs: { usage: '用量明细', errors: '错误请求' },
+    requestStatus: '调用状态',
+    requestStatusAll: '全部',
+    requestStatusSuccess: '成功',
+    requestStatusError: '错误',
+    errorMessage: '错误信息',
+    viewErrorDetail: '查看详情',
     errors: {
       time: '时间', model: '模型', endpoint: '端点', status: '状态码',
       category: '分类', platform: '平台', message: '错误信息',
@@ -5874,6 +5880,10 @@ export default {
         claudeOAuthSystemPromptBlocks: 'Claude OAuth System Blocks',
         claudeOAuthSystemPromptBlocksPlaceholder: '留空时使用内置 3 个 blocks。支持数组或 {"blocks": [...]}。',
         claudeOAuthSystemPromptBlocksHint: '每个 block 会保存为带 enabled、type、text、可选 cache_control 的 JSON。{billing_header} 会按请求动态生成；Claude Code 身份提示词和扩展提示词可直接编辑，也可用预设恢复默认值。',
+        claudeSystemPromptAPIKeyAccounts: 'API Key 注入账号',
+        claudeSystemPromptAPIKeyAccountsPlaceholder: '搜索 Anthropic API Key 账号...',
+        claudeSystemPromptAPIKeyAccountsHint: '选中的 Anthropic API Key 账号也会对非 Claude Code 请求注入上方 System Blocks；未选择时仅 OAuth/Setup Token 保持默认注入。',
+        claudeSystemPromptAPIKeyAccountsRemove: '移除账号',
         systemBlockTitle: 'System Block {index}',
         systemBlockPreset: '预设',
         systemBlockPresetBilling: 'Billing Header',
@@ -5903,6 +5913,49 @@ export default {
         openaiAllowClaudeCodeCodexPlugin: '允许在 Claude Code 中使用 Codex 插件',
         openaiAllowClaudeCodeCodexPluginDesc:
           '全局开关，仅对已开启「仅允许 Codex 官方客户端」的 OpenAI OAuth 账号生效。开启后，所有此类账号都额外放行通过 Claude Code 的 Codex 插件发起的请求（精确匹配 originator=Claude Code），无需逐账号配置；上游请求仍保持透传。',
+        oauthAccountHeadersTitle: 'OAuth 账号自定义 Header',
+        oauthAccountHeadersDescription:
+          '按平台、账号类型、账号 ID 或账号名称筛选 OAuth/Setup Token 上游账号，并在转发到上游前设置额外 Header。',
+        oauthHeaderRuleAddRule: '添加规则',
+        oauthHeaderRuleNoRules: '暂未配置 Header 规则。未配置时不会改写任何 OAuth 上游请求头。',
+        oauthHeaderRuleTitle: 'Header 规则 {index}',
+        oauthHeaderRuleHide: '隐藏规则详情',
+        oauthHeaderRuleShow: '展开规则详情',
+        oauthHeaderRuleAllOAuthAccounts: '全部 OAuth 账号',
+        oauthHeaderRulePlatforms: '平台筛选',
+        oauthHeaderRulePlatformsHint: '不选择平台表示匹配所有平台。',
+        oauthHeaderRuleAccountTypes: '账号类型',
+        oauthHeaderRuleAccountTypesHint: '不选择类型表示匹配 OAuth 与 Setup Token。',
+        oauthHeaderRuleAccountIDs: '账号 ID',
+        oauthHeaderRuleAccountIDsPlaceholder: '例如：12, 34, 56',
+        oauthHeaderRuleAccountIDsHint: '可用逗号、空格或换行分隔；留空表示不限账号 ID。',
+        oauthHeaderRuleNameContains: '账号名称包含',
+        oauthHeaderRuleNameContainsPlaceholder: '例如：team-a',
+        oauthHeaderRuleNameRegex: '账号名称正则',
+        oauthHeaderRuleNameRegexPlaceholder: '^prod-.*',
+        oauthHeaderRuleNameRegexHint: '可选；会在保存前校验正则表达式。',
+        oauthHeaderRuleHeaders: 'Header 设置',
+        oauthHeaderRuleAddHeader: '添加 Header',
+        oauthHeaderRuleHeaderName: 'Header 名称',
+        oauthHeaderRuleHeaderNamePlaceholder: 'X-Custom-Header',
+        oauthHeaderRuleHeaderValue: 'Header 值',
+        oauthHeaderRuleHeaderValuePlaceholder: '留空表示删除该 Header',
+        oauthHeaderRuleHeadersHint:
+          '空值会删除命中的同名 Header。受保护 Header 不允许配置：Authorization、Cookie、Host、Content-Length、x-api-key、代理/升级相关 Header 等。',
+        oauthHeaderRuleOrderHint:
+          '规则按从上到下执行，后面的规则会覆盖前面规则设置的同名 Header；仅作用于 OAuth/Setup Token 账号。',
+        oauthHeaderRuleInvalidAccountIDs:
+          'Header 规则 {index} 的账号 ID 格式无效：{token}',
+        oauthHeaderRuleInvalidRegex:
+          'Header 规则 {index} 的账号名称正则无效。',
+        oauthHeaderRuleHeaderNameRequired:
+          'Header 规则 {index} 存在空 Header 名称。',
+        oauthHeaderRuleHeaderNameInvalid:
+          'Header 规则 {index} 的 Header 名称无效：{name}',
+        oauthHeaderRuleHeaderNameProtected:
+          'Header 规则 {index} 不能配置受保护 Header：{name}',
+        oauthHeaderRuleHeaderValueTooLong:
+          'Header 规则 {index} 的 Header 值过长：{name}',
       },
       webSearchEmulation: {
         title: 'Web Search 模拟',

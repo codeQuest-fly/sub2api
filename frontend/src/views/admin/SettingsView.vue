@@ -4072,6 +4072,91 @@
                 </p>
               </div>
 
+              <div>
+                <label
+                  class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                >
+                  {{
+                    t(
+                      "admin.settings.gatewayForwarding.claudeSystemPromptAPIKeyAccounts",
+                    )
+                  }}
+                </label>
+                <div
+                  class="claude-system-apikey-account-search relative"
+                  @focusin="showClaudeSystemPromptAPIKeyAccountDropdown = true"
+                >
+                  <input
+                    v-model="claudeSystemPromptAPIKeyAccountSearch"
+                    type="text"
+                    class="input w-full"
+                    :placeholder="
+                      t(
+                        'admin.settings.gatewayForwarding.claudeSystemPromptAPIKeyAccountsPlaceholder',
+                      )
+                    "
+                    @input="onClaudeSystemPromptAPIKeyAccountSearchInput"
+                    @focus="onClaudeSystemPromptAPIKeyAccountSearchFocus"
+                  />
+                  <div
+                    v-if="
+                      showClaudeSystemPromptAPIKeyAccountDropdown &&
+                      claudeSystemPromptAPIKeyAccountSearchResults.length > 0
+                    "
+                    class="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-gray-200 bg-white shadow-lg dark:border-dark-600 dark:bg-dark-800"
+                  >
+                    <button
+                      v-for="account in claudeSystemPromptAPIKeyAccountSearchResults"
+                      :key="account.id"
+                      type="button"
+                      class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-700"
+                      @click="selectClaudeSystemPromptAPIKeyAccount(account)"
+                    >
+                      <span class="min-w-0 truncate text-gray-900 dark:text-white">
+                        {{ account.name }}
+                      </span>
+                      <span class="shrink-0 text-xs text-gray-500 dark:text-gray-400">
+                        #{{ account.id }}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <div
+                  v-if="claudeSystemPromptAPIKeySelectedAccounts.length > 0"
+                  class="mt-2 flex flex-wrap gap-2"
+                >
+                  <span
+                    v-for="account in claudeSystemPromptAPIKeySelectedAccounts"
+                    :key="account.id"
+                    class="inline-flex max-w-full items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-700 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
+                  >
+                    <span class="truncate">{{ account.name }} #{{ account.id }}</span>
+                    <button
+                      type="button"
+                      class="text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+                      :aria-label="
+                        t(
+                          'admin.settings.gatewayForwarding.claudeSystemPromptAPIKeyAccountsRemove',
+                        )
+                      "
+                      @click="
+                        removeClaudeSystemPromptAPIKeyAccount(account.id)
+                      "
+                    >
+                      <Icon name="x" size="xs" />
+                    </button>
+                  </span>
+                </div>
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{
+                    t(
+                      "admin.settings.gatewayForwarding.claudeSystemPromptAPIKeyAccountsHint",
+                    )
+                  }}
+                </p>
+              </div>
+
               <!-- Anthropic Cache TTL 1h Injection -->
               <div class="flex items-center justify-between">
                 <div>
@@ -4191,6 +4276,389 @@
                   </p>
                 </div>
                 <Toggle v-model="form.openai_allow_claude_code_codex_plugin" />
+              </div>
+
+              <!-- OAuth account upstream custom headers -->
+              <div
+                class="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/60"
+              >
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.oauthAccountHeadersTitle",
+                        )
+                      }}
+                    </h3>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.oauthAccountHeadersDescription",
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-secondary btn-sm"
+                    @click="addOAuthAccountHeaderRule"
+                  >
+                    <Icon name="plus" size="xs" />
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.oauthHeaderRuleAddRule",
+                      )
+                    }}
+                  </button>
+                </div>
+
+                <div
+                  v-if="oauthAccountHeaderRules.length === 0"
+                  class="mt-4 rounded-lg border border-dashed border-gray-300 p-4 text-center text-sm text-gray-400 dark:border-dark-600"
+                >
+                  {{
+                    t("admin.settings.gatewayForwarding.oauthHeaderRuleNoRules")
+                  }}
+                </div>
+
+                <div v-else class="mt-4 space-y-3">
+                  <div
+                    v-for="(rule, index) in oauthAccountHeaderRules"
+                    :key="rule.id"
+                    class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900/60"
+                  >
+                    <div
+                      :class="[
+                        'flex flex-wrap items-center justify-between gap-3',
+                        rule.expanded && 'mb-4',
+                      ]"
+                    >
+                      <div class="min-w-0">
+                        <div
+                          class="text-sm font-medium text-gray-900 dark:text-white"
+                        >
+                          {{
+                            t(
+                              "admin.settings.gatewayForwarding.oauthHeaderRuleTitle",
+                              { index: index + 1 },
+                            )
+                          }}
+                        </div>
+                        <div
+                          class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400"
+                        >
+                          {{ getOAuthAccountHeaderRuleSummary(rule) }}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm px-2"
+                          :title="
+                            rule.expanded
+                              ? t(
+                                  'admin.settings.gatewayForwarding.oauthHeaderRuleHide',
+                                )
+                              : t(
+                                  'admin.settings.gatewayForwarding.oauthHeaderRuleShow',
+                                )
+                          "
+                          :aria-label="
+                            rule.expanded
+                              ? t(
+                                  'admin.settings.gatewayForwarding.oauthHeaderRuleHide',
+                                )
+                              : t(
+                                  'admin.settings.gatewayForwarding.oauthHeaderRuleShow',
+                                )
+                          "
+                          @click="toggleOAuthAccountHeaderRule(index)"
+                        >
+                          <Icon
+                            :name="rule.expanded ? 'eyeOff' : 'eye'"
+                            size="xs"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm px-2"
+                          :disabled="index === 0"
+                          @click="moveOAuthAccountHeaderRule(index, -1)"
+                        >
+                          <Icon name="arrowUp" size="xs" />
+                        </button>
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm px-2"
+                          :disabled="index === oauthAccountHeaderRules.length - 1"
+                          @click="moveOAuthAccountHeaderRule(index, 1)"
+                        >
+                          <Icon name="arrowDown" size="xs" />
+                        </button>
+                        <Toggle v-model="rule.enabled" />
+                        <button
+                          type="button"
+                          class="btn btn-secondary btn-sm px-2 text-red-600 hover:text-red-700 dark:text-red-400"
+                          @click="removeOAuthAccountHeaderRule(index)"
+                        >
+                          <Icon name="trash" size="xs" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div v-show="rule.expanded" class="space-y-4">
+                      <div class="grid gap-4 md:grid-cols-2">
+                        <div>
+                          <label
+                            class="mb-2 block text-xs font-medium text-gray-600 dark:text-gray-300"
+                          >
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRulePlatforms",
+                              )
+                            }}
+                          </label>
+                          <div class="flex flex-wrap gap-2">
+                            <label
+                              v-for="option in oauthAccountHeaderPlatformOptions"
+                              :key="option.value"
+                              class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700 dark:border-dark-700 dark:bg-dark-900 dark:text-gray-300"
+                            >
+                              <input
+                                type="checkbox"
+                                class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-900"
+                                :checked="rule.platforms.includes(option.value)"
+                                @change="
+                                  toggleOAuthAccountHeaderRuleArrayValue(
+                                    rule.platforms,
+                                    option.value,
+                                  )
+                                "
+                              />
+                              <span>{{ option.label }}</span>
+                            </label>
+                          </div>
+                          <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRulePlatformsHint",
+                              )
+                            }}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label
+                            class="mb-2 block text-xs font-medium text-gray-600 dark:text-gray-300"
+                          >
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleAccountTypes",
+                              )
+                            }}
+                          </label>
+                          <div class="flex flex-wrap gap-2">
+                            <label
+                              v-for="option in oauthAccountHeaderAccountTypeOptions"
+                              :key="option.value"
+                              class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700 dark:border-dark-700 dark:bg-dark-900 dark:text-gray-300"
+                            >
+                              <input
+                                type="checkbox"
+                                class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-900"
+                                :checked="rule.accountTypes.includes(option.value)"
+                                @change="
+                                  toggleOAuthAccountHeaderRuleArrayValue(
+                                    rule.accountTypes,
+                                    option.value,
+                                  )
+                                "
+                              />
+                              <span>{{ option.label }}</span>
+                            </label>
+                          </div>
+                          <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleAccountTypesHint",
+                              )
+                            }}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div class="grid gap-4 md:grid-cols-3">
+                        <div>
+                          <label
+                            class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300"
+                          >
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleAccountIDs",
+                              )
+                            }}
+                          </label>
+                          <textarea
+                            v-model="rule.accountIDsInput"
+                            rows="3"
+                            class="input w-full resize-y font-mono text-xs leading-5"
+                            :placeholder="
+                              t(
+                                'admin.settings.gatewayForwarding.oauthHeaderRuleAccountIDsPlaceholder',
+                              )
+                            "
+                          />
+                          <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleAccountIDsHint",
+                              )
+                            }}
+                          </p>
+                        </div>
+
+                        <div>
+                          <label
+                            class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300"
+                          >
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleNameContains",
+                              )
+                            }}
+                          </label>
+                          <input
+                            v-model="rule.accountNameContains"
+                            type="text"
+                            class="input w-full text-sm"
+                            :placeholder="
+                              t(
+                                'admin.settings.gatewayForwarding.oauthHeaderRuleNameContainsPlaceholder',
+                              )
+                            "
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300"
+                          >
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleNameRegex",
+                              )
+                            }}
+                          </label>
+                          <input
+                            v-model="rule.accountNameRegex"
+                            type="text"
+                            class="input w-full font-mono text-sm"
+                            :placeholder="
+                              t(
+                                'admin.settings.gatewayForwarding.oauthHeaderRuleNameRegexPlaceholder',
+                              )
+                            "
+                          />
+                          <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleNameRegexHint",
+                              )
+                            }}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            class="text-xs font-medium text-gray-600 dark:text-gray-300"
+                          >
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleHeaders",
+                              )
+                            }}
+                          </label>
+                          <button
+                            type="button"
+                            class="btn btn-secondary btn-sm"
+                            @click="addOAuthAccountHeaderRow(rule)"
+                          >
+                            <Icon name="plus" size="xs" />
+                            {{
+                              t(
+                                "admin.settings.gatewayForwarding.oauthHeaderRuleAddHeader",
+                              )
+                            }}
+                          </button>
+                        </div>
+
+                        <div class="space-y-2">
+                          <div
+                            v-for="(header, headerIndex) in rule.headers"
+                            :key="header.id"
+                            class="grid gap-2 md:grid-cols-[minmax(180px,240px)_minmax(0,1fr)_auto]"
+                          >
+                            <input
+                              v-model="header.name"
+                              type="text"
+                              class="input font-mono text-sm"
+                              :placeholder="
+                                t(
+                                  'admin.settings.gatewayForwarding.oauthHeaderRuleHeaderNamePlaceholder',
+                                )
+                              "
+                              :aria-label="
+                                t(
+                                  'admin.settings.gatewayForwarding.oauthHeaderRuleHeaderName',
+                                )
+                              "
+                            />
+                            <input
+                              v-model="header.value"
+                              type="text"
+                              class="input font-mono text-sm"
+                              :placeholder="
+                                t(
+                                  'admin.settings.gatewayForwarding.oauthHeaderRuleHeaderValuePlaceholder',
+                                )
+                              "
+                              :aria-label="
+                                t(
+                                  'admin.settings.gatewayForwarding.oauthHeaderRuleHeaderValue',
+                                )
+                              "
+                            />
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm px-2 text-red-600 hover:text-red-700 dark:text-red-400"
+                              @click="
+                                removeOAuthAccountHeaderRow(rule, headerIndex)
+                              "
+                            >
+                              <Icon name="trash" size="xs" />
+                            </button>
+                          </div>
+                        </div>
+                        <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                          {{
+                            t(
+                              "admin.settings.gatewayForwarding.oauthHeaderRuleHeadersHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+                  {{
+                    t("admin.settings.gatewayForwarding.oauthHeaderRuleOrderHint")
+                  }}
+                </p>
               </div>
             </div>
           </div>
@@ -6924,9 +7392,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch } from "vue";
+import { ref, reactive, computed, onMounted, onUnmounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { adminAPI } from "@/api";
+import { useKeyedDebouncedSearch } from "@/composables/useKeyedDebouncedSearch";
 import {
   appendAuthSourceDefaultsToUpdateRequest,
   buildAuthSourceDefaultsState,
@@ -6937,6 +7406,7 @@ import {
   normalizeDefaultSubscriptionSettings,
   resolveWeChatConnectModeCapabilities,
 } from "@/api/admin/settings";
+import type { Account } from "@/types";
 import type {
   AuthSourceDefaultsState,
   AuthSourceType,
@@ -6944,6 +7414,7 @@ import type {
   UpdateSettingsRequest,
   DefaultSubscriptionSetting,
   DefaultPlatformQuotasMap,
+  OAuthAccountHeaderRule,
   OpenAIFastPolicyRule,
   WeChatConnectMode,
   WebSearchEmulationConfig,
@@ -7475,6 +7946,161 @@ const claudeOAuthSystemPromptCacheTTLOptions = computed(() => [
   { value: "1h", label: t("admin.settings.gatewayForwarding.cacheTTL1h") },
 ]);
 
+interface SimpleClaudeAPIKeyAccount {
+  id: number;
+  name: string;
+}
+
+const claudeSystemPromptAPIKeyAccountSearch = ref("");
+const claudeSystemPromptAPIKeyAccountSearchResults = ref<
+  SimpleClaudeAPIKeyAccount[]
+>([]);
+const claudeSystemPromptAPIKeySelectedAccounts = ref<
+  SimpleClaudeAPIKeyAccount[]
+>([]);
+const showClaudeSystemPromptAPIKeyAccountDropdown = ref(false);
+
+function parseClaudeSystemPromptAPIKeyAccountIDs(raw: string): number[] {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const seen = new Set<number>();
+    const ids: number[] = [];
+    for (const value of parsed) {
+      const id = Number(value);
+      if (Number.isSafeInteger(id) && id > 0 && !seen.has(id)) {
+        ids.push(id);
+        seen.add(id);
+      }
+    }
+    return ids;
+  } catch (_error) {
+    return [];
+  }
+}
+
+function serializeClaudeSystemPromptAPIKeyAccountIDs(): string {
+  return JSON.stringify(
+    claudeSystemPromptAPIKeySelectedAccounts.value.map((account) => account.id),
+  );
+}
+
+async function hydrateClaudeSystemPromptAPIKeyAccounts(raw: string): Promise<void> {
+  const ids = parseClaudeSystemPromptAPIKeyAccountIDs(raw);
+  if (ids.length === 0) {
+    claudeSystemPromptAPIKeySelectedAccounts.value = [];
+    return;
+  }
+
+  const results = await Promise.allSettled(
+    ids.map((id) => adminAPI.accounts.getById(id)),
+  );
+  claudeSystemPromptAPIKeySelectedAccounts.value = results.map(
+    (result, index) => {
+      if (result.status === "fulfilled") {
+        return {
+          id: result.value.id,
+          name: result.value.name,
+        };
+      }
+      return {
+        id: ids[index],
+        name: `#${ids[index]}`,
+      };
+    },
+  );
+}
+
+const claudeSystemPromptAPIKeyAccountSearchRunner =
+  useKeyedDebouncedSearch<SimpleClaudeAPIKeyAccount[]>({
+    delay: 300,
+    search: async (keyword, { signal }) => {
+      const res = await adminAPI.accounts.list(
+        1,
+        20,
+        {
+          platform: "anthropic",
+          type: "apikey",
+          search: keyword,
+          lite: "true",
+        },
+        { signal },
+      );
+      const selected = new Set(
+        claudeSystemPromptAPIKeySelectedAccounts.value.map(
+          (account) => account.id,
+        ),
+      );
+      return res.items
+        .filter((account: Account) => !selected.has(account.id))
+        .map((account: Account) => ({
+          id: account.id,
+          name: account.name,
+        }));
+    },
+    onSuccess: (_key, result) => {
+      claudeSystemPromptAPIKeyAccountSearchResults.value = result;
+    },
+    onError: () => {
+      claudeSystemPromptAPIKeyAccountSearchResults.value = [];
+    },
+  });
+
+function onClaudeSystemPromptAPIKeyAccountSearchInput(): void {
+  showClaudeSystemPromptAPIKeyAccountDropdown.value = true;
+  claudeSystemPromptAPIKeyAccountSearchRunner.trigger(
+    "claude-system-apikey-accounts",
+    claudeSystemPromptAPIKeyAccountSearch.value,
+  );
+}
+
+function onClaudeSystemPromptAPIKeyAccountSearchFocus(): void {
+  showClaudeSystemPromptAPIKeyAccountDropdown.value = true;
+  if (claudeSystemPromptAPIKeyAccountSearchResults.value.length === 0) {
+    claudeSystemPromptAPIKeyAccountSearchRunner.trigger(
+      "claude-system-apikey-accounts",
+      claudeSystemPromptAPIKeyAccountSearch.value,
+    );
+  }
+}
+
+function selectClaudeSystemPromptAPIKeyAccount(
+  account: SimpleClaudeAPIKeyAccount,
+): void {
+  if (
+    !claudeSystemPromptAPIKeySelectedAccounts.value.some(
+      (item) => item.id === account.id,
+    )
+  ) {
+    claudeSystemPromptAPIKeySelectedAccounts.value.push(account);
+  }
+  claudeSystemPromptAPIKeyAccountSearch.value = "";
+  claudeSystemPromptAPIKeyAccountSearchResults.value = [];
+  showClaudeSystemPromptAPIKeyAccountDropdown.value = false;
+}
+
+function removeClaudeSystemPromptAPIKeyAccount(accountID: number): void {
+  claudeSystemPromptAPIKeySelectedAccounts.value =
+    claudeSystemPromptAPIKeySelectedAccounts.value.filter(
+      (account) => account.id !== accountID,
+    );
+}
+
+function handleClaudeSystemPromptAPIKeyAccountClickOutside(
+  event: MouseEvent,
+): void {
+  const target = event.target as HTMLElement | null;
+  if (!target?.closest(".claude-system-apikey-account-search")) {
+    showClaudeSystemPromptAPIKeyAccountDropdown.value = false;
+  }
+}
+
 function getClaudeOAuthPresetLabel(
   preset: ClaudeOAuthSystemPromptPreset,
 ): string {
@@ -7575,6 +8201,435 @@ function resetClaudeOAuthSystemPromptBlocks(): void {
     form.claude_oauth_system_prompt,
   );
   syncClaudeOAuthSystemPromptBlocksFormField();
+}
+
+interface OAuthAccountHeaderRuleHeaderRow {
+  id: string;
+  name: string;
+  value: string;
+}
+
+interface OAuthAccountHeaderRuleFormItem {
+  id: string;
+  enabled: boolean;
+  expanded: boolean;
+  platforms: string[];
+  accountTypes: string[];
+  accountIDsInput: string;
+  accountNameContains: string;
+  accountNameRegex: string;
+  headers: OAuthAccountHeaderRuleHeaderRow[];
+}
+
+const oauthAccountHeaderBlockedHeaderNames = new Set([
+  "authorization",
+  "cookie",
+  "set-cookie",
+  "x-api-key",
+  "x-goog-api-key",
+  "host",
+  "content-length",
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "alt-svc",
+]);
+
+let oauthAccountHeaderRuleID = 0;
+let oauthAccountHeaderRowID = 0;
+
+function nextOAuthAccountHeaderRuleID(): string {
+  oauthAccountHeaderRuleID += 1;
+  return `oauth-account-header-rule-${oauthAccountHeaderRuleID}`;
+}
+
+function nextOAuthAccountHeaderRowID(): string {
+  oauthAccountHeaderRowID += 1;
+  return `oauth-account-header-row-${oauthAccountHeaderRowID}`;
+}
+
+function createOAuthAccountHeaderRow(
+  name = "",
+  value = "",
+): OAuthAccountHeaderRuleHeaderRow {
+  return {
+    id: nextOAuthAccountHeaderRowID(),
+    name,
+    value,
+  };
+}
+
+function createOAuthAccountHeaderRule(
+  overrides: Partial<OAuthAccountHeaderRuleFormItem> = {},
+): OAuthAccountHeaderRuleFormItem {
+  return {
+    id: overrides.id || nextOAuthAccountHeaderRuleID(),
+    enabled: overrides.enabled ?? true,
+    expanded: overrides.expanded ?? true,
+    platforms: [...(overrides.platforms || [])],
+    accountTypes: [...(overrides.accountTypes || [])],
+    accountIDsInput: overrides.accountIDsInput || "",
+    accountNameContains: overrides.accountNameContains || "",
+    accountNameRegex: overrides.accountNameRegex || "",
+    headers:
+      overrides.headers && overrides.headers.length > 0
+        ? overrides.headers.map((header) => ({ ...header }))
+        : [createOAuthAccountHeaderRow()],
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function formatOAuthAccountHeaderRuleAccountIDs(ids: unknown): string {
+  if (!Array.isArray(ids)) {
+    return "";
+  }
+  return ids
+    .map((id) => Number(id))
+    .filter((id) => Number.isSafeInteger(id) && id > 0)
+    .join(", ");
+}
+
+function parseOAuthAccountHeaderRules(
+  raw: string,
+): OAuthAccountHeaderRuleFormItem[] {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed
+      .filter(isRecord)
+      .map((rule) => {
+        const rawHeaders = isRecord(rule.headers) ? rule.headers : {};
+        const headers = Object.entries(rawHeaders).map(([name, value]) =>
+          createOAuthAccountHeaderRow(name, String(value ?? "")),
+        );
+        return createOAuthAccountHeaderRule({
+          id:
+            typeof rule.id === "string" && rule.id.trim()
+              ? rule.id.trim()
+              : nextOAuthAccountHeaderRuleID(),
+          enabled: rule.enabled !== false,
+          expanded: false,
+          platforms: Array.isArray(rule.platforms)
+            ? rule.platforms.map(String).filter(Boolean)
+            : [],
+          accountTypes: Array.isArray(rule.account_types)
+            ? rule.account_types.map(String).filter(Boolean)
+            : [],
+          accountIDsInput: formatOAuthAccountHeaderRuleAccountIDs(
+            rule.account_ids,
+          ),
+          accountNameContains:
+            typeof rule.account_name_contains === "string"
+              ? rule.account_name_contains
+              : "",
+          accountNameRegex:
+            typeof rule.account_name_regex === "string"
+              ? rule.account_name_regex
+              : "",
+          headers,
+        });
+      });
+  } catch (_error) {
+    appStore.showError(
+      localText(
+        "OAuth 账号 Header 规则 JSON 解析失败，请检查后端配置。",
+        "Failed to parse OAuth account header rules JSON. Please check the saved backend config.",
+      ),
+    );
+    return [];
+  }
+}
+
+const oauthAccountHeaderRules = ref<OAuthAccountHeaderRuleFormItem[]>([]);
+
+const oauthAccountHeaderPlatformOptions = computed(() => [
+  { value: "anthropic", label: "Anthropic" },
+  { value: "openai", label: "OpenAI" },
+  { value: "gemini", label: "Gemini" },
+  { value: "antigravity", label: "Antigravity" },
+]);
+
+const oauthAccountHeaderAccountTypeOptions = computed(() => [
+  {
+    value: "oauth",
+    label: localText("OAuth", "OAuth"),
+  },
+  {
+    value: "setup-token",
+    label: localText("Setup Token", "Setup Token"),
+  },
+]);
+
+function getOAuthAccountHeaderPlatformLabel(value: string): string {
+  return (
+    oauthAccountHeaderPlatformOptions.value.find(
+      (option) => option.value === value,
+    )?.label || value
+  );
+}
+
+function getOAuthAccountHeaderAccountTypeLabel(value: string): string {
+  return (
+    oauthAccountHeaderAccountTypeOptions.value.find(
+      (option) => option.value === value,
+    )?.label || value
+  );
+}
+
+function toggleOAuthAccountHeaderRuleArrayValue(
+  values: string[],
+  value: string,
+): void {
+  const index = values.indexOf(value);
+  if (index >= 0) {
+    values.splice(index, 1);
+    return;
+  }
+  values.push(value);
+}
+
+function toggleOAuthAccountHeaderRule(index: number): void {
+  const rule = oauthAccountHeaderRules.value[index];
+  if (!rule) {
+    return;
+  }
+  rule.expanded = !rule.expanded;
+}
+
+function addOAuthAccountHeaderRule(): void {
+  oauthAccountHeaderRules.value.push(createOAuthAccountHeaderRule());
+}
+
+function removeOAuthAccountHeaderRule(index: number): void {
+  oauthAccountHeaderRules.value.splice(index, 1);
+}
+
+function moveOAuthAccountHeaderRule(index: number, direction: -1 | 1): void {
+  const targetIndex = index + direction;
+  if (
+    targetIndex < 0 ||
+    targetIndex >= oauthAccountHeaderRules.value.length
+  ) {
+    return;
+  }
+  const rules = oauthAccountHeaderRules.value;
+  const current = rules[index];
+  rules[index] = rules[targetIndex];
+  rules[targetIndex] = current;
+}
+
+function addOAuthAccountHeaderRow(rule: OAuthAccountHeaderRuleFormItem): void {
+  rule.headers.push(createOAuthAccountHeaderRow());
+}
+
+function removeOAuthAccountHeaderRow(
+  rule: OAuthAccountHeaderRuleFormItem,
+  index: number,
+): void {
+  rule.headers.splice(index, 1);
+  if (rule.headers.length === 0) {
+    rule.headers.push(createOAuthAccountHeaderRow());
+  }
+}
+
+function parseOAuthAccountHeaderRuleAccountIDsInput(raw: string): {
+  ids: number[];
+  invalidToken: string;
+} {
+  const tokens = raw
+    .split(/[,\s]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  const ids: number[] = [];
+  const seen = new Set<number>();
+  for (const token of tokens) {
+    if (!/^\d+$/.test(token)) {
+      return { ids: [], invalidToken: token };
+    }
+    const id = Number(token);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return { ids: [], invalidToken: token };
+    }
+    if (!seen.has(id)) {
+      ids.push(id);
+      seen.add(id);
+    }
+  }
+  return { ids, invalidToken: "" };
+}
+
+function isValidOAuthAccountHeaderName(name: string): boolean {
+  if (!name || name.length > 128) {
+    return false;
+  }
+  for (let i = 0; i < name.length; i += 1) {
+    const code = name.charCodeAt(i);
+    if (code <= 32 || code >= 127) {
+      return false;
+    }
+    if ("()<>@,;:\\\"/[]?={}".includes(name[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getOAuthAccountHeaderRuleSummary(
+  rule: OAuthAccountHeaderRuleFormItem,
+): string {
+  const filters: string[] = [];
+  if (rule.platforms.length > 0) {
+    filters.push(rule.platforms.map(getOAuthAccountHeaderPlatformLabel).join(", "));
+  }
+  if (rule.accountTypes.length > 0) {
+    filters.push(
+      rule.accountTypes.map(getOAuthAccountHeaderAccountTypeLabel).join(", "),
+    );
+  }
+  if (rule.accountIDsInput.trim()) {
+    filters.push(localText("指定账号 ID", "Specific account IDs"));
+  }
+  if (rule.accountNameContains.trim()) {
+    filters.push(
+      localText(
+        `名称包含「${rule.accountNameContains.trim()}」`,
+        `Name contains "${rule.accountNameContains.trim()}"`,
+      ),
+    );
+  }
+  if (rule.accountNameRegex.trim()) {
+    filters.push(localText("名称正则", "Name regex"));
+  }
+  const headerCount = rule.headers.filter((header) => header.name.trim()).length;
+  const filterSummary =
+    filters.length > 0
+      ? filters.join(" · ")
+      : t("admin.settings.gatewayForwarding.oauthHeaderRuleAllOAuthAccounts");
+  return localText(
+    `${filterSummary} · ${headerCount} 个 Header`,
+    `${filterSummary} · ${headerCount} header${headerCount === 1 ? "" : "s"}`,
+  );
+}
+
+function serializeOAuthAccountHeaderRulesForSave(): string | null {
+  const normalizedRules: OAuthAccountHeaderRule[] = [];
+
+  for (const [ruleIndex, rule] of oauthAccountHeaderRules.value.entries()) {
+    const accountIDsResult = parseOAuthAccountHeaderRuleAccountIDsInput(
+      rule.accountIDsInput,
+    );
+    if (accountIDsResult.invalidToken) {
+      appStore.showError(
+        t("admin.settings.gatewayForwarding.oauthHeaderRuleInvalidAccountIDs", {
+          index: ruleIndex + 1,
+          token: accountIDsResult.invalidToken,
+        }),
+      );
+      return null;
+    }
+
+    const regex = rule.accountNameRegex.trim();
+    if (regex) {
+      try {
+        new RegExp(regex);
+      } catch (_error) {
+        appStore.showError(
+          t("admin.settings.gatewayForwarding.oauthHeaderRuleInvalidRegex", {
+            index: ruleIndex + 1,
+          }),
+        );
+        return null;
+      }
+    }
+
+    const headers: Record<string, string> = {};
+    for (const header of rule.headers) {
+      const name = header.name.trim();
+      if (!name && !header.value.trim()) {
+        continue;
+      }
+      if (!name) {
+        appStore.showError(
+          t("admin.settings.gatewayForwarding.oauthHeaderRuleHeaderNameRequired", {
+            index: ruleIndex + 1,
+          }),
+        );
+        return null;
+      }
+      if (!isValidOAuthAccountHeaderName(name)) {
+        appStore.showError(
+          t("admin.settings.gatewayForwarding.oauthHeaderRuleHeaderNameInvalid", {
+            index: ruleIndex + 1,
+            name,
+          }),
+        );
+        return null;
+      }
+      if (oauthAccountHeaderBlockedHeaderNames.has(name.toLowerCase())) {
+        appStore.showError(
+          t("admin.settings.gatewayForwarding.oauthHeaderRuleHeaderNameProtected", {
+            index: ruleIndex + 1,
+            name,
+          }),
+        );
+        return null;
+      }
+      if (header.value.length > 8192) {
+        appStore.showError(
+          t("admin.settings.gatewayForwarding.oauthHeaderRuleHeaderValueTooLong", {
+            index: ruleIndex + 1,
+            name,
+          }),
+        );
+        return null;
+      }
+      headers[name] = header.value;
+    }
+
+    if (Object.keys(headers).length === 0) {
+      continue;
+    }
+
+    const rawRule: OAuthAccountHeaderRule = {
+      id: rule.id,
+      enabled: rule.enabled,
+      headers,
+    };
+    if (rule.platforms.length > 0) {
+      rawRule.platforms = [...rule.platforms] as OAuthAccountHeaderRule["platforms"];
+    }
+    if (rule.accountTypes.length > 0) {
+      rawRule.account_types = [
+        ...rule.accountTypes,
+      ] as OAuthAccountHeaderRule["account_types"];
+    }
+    if (accountIDsResult.ids.length > 0) {
+      rawRule.account_ids = accountIDsResult.ids;
+    }
+    if (rule.accountNameContains.trim()) {
+      rawRule.account_name_contains = rule.accountNameContains.trim();
+    }
+    if (regex) {
+      rawRule.account_name_regex = regex;
+    }
+    normalizedRules.push(rawRule);
+  }
+
+  return JSON.stringify(normalizedRules, null, 2);
 }
 
 
@@ -7806,11 +8861,13 @@ const form = reactive<SettingsForm>({
   enable_claude_oauth_system_prompt_injection: true,
   claude_oauth_system_prompt: "",
   claude_oauth_system_prompt_blocks: defaultClaudeOAuthSystemPromptBlocks,
+  claude_oauth_system_prompt_injection_api_key_account_ids: "[]",
   enable_anthropic_cache_ttl_1h_injection: false,
   rewrite_message_cache_control: false,
   antigravity_user_agent_version: "",
   openai_codex_user_agent: "",
   openai_allow_claude_code_codex_plugin: false,
+  oauth_account_header_rules: "[]",
   // 余额、订阅到期与账号限额通知
   balance_low_notify_enabled: false,
   balance_low_notify_threshold: 0,
@@ -8438,6 +9495,18 @@ async function loadSettings() {
       form.claude_oauth_system_prompt,
     );
     syncClaudeOAuthSystemPromptBlocksFormField();
+    if (!form.claude_oauth_system_prompt_injection_api_key_account_ids?.trim()) {
+      form.claude_oauth_system_prompt_injection_api_key_account_ids = "[]";
+    }
+    await hydrateClaudeSystemPromptAPIKeyAccounts(
+      form.claude_oauth_system_prompt_injection_api_key_account_ids,
+    );
+    if (!form.oauth_account_header_rules?.trim()) {
+      form.oauth_account_header_rules = "[]";
+    }
+    oauthAccountHeaderRules.value = parseOAuthAccountHeaderRules(
+      form.oauth_account_header_rules,
+    );
     form.login_agreement_mode =
       settings.login_agreement_mode === "checkbox" ? "checkbox" : "modal";
     form.login_agreement_updated_at =
@@ -8773,6 +9842,16 @@ async function saveSettings() {
       );
     form.claude_oauth_system_prompt_blocks =
       claudeOAuthSystemPromptBlocksJSON;
+    const claudeSystemPromptAPIKeyAccountIDsJSON =
+      serializeClaudeSystemPromptAPIKeyAccountIDs();
+    form.claude_oauth_system_prompt_injection_api_key_account_ids =
+      claudeSystemPromptAPIKeyAccountIDsJSON;
+    const oauthAccountHeaderRulesJSON =
+      serializeOAuthAccountHeaderRulesForSave();
+    if (oauthAccountHeaderRulesJSON === null) {
+      return;
+    }
+    form.oauth_account_header_rules = oauthAccountHeaderRulesJSON;
 
     const payload: UpdateSettingsRequest = {
       registration_enabled: form.registration_enabled,
@@ -8932,6 +10011,8 @@ async function saveSettings() {
         ? form.claude_oauth_system_prompt
         : "",
       claude_oauth_system_prompt_blocks: claudeOAuthSystemPromptBlocksJSON,
+      claude_oauth_system_prompt_injection_api_key_account_ids:
+        claudeSystemPromptAPIKeyAccountIDsJSON,
       enable_anthropic_cache_ttl_1h_injection:
         form.enable_anthropic_cache_ttl_1h_injection,
       rewrite_message_cache_control: form.rewrite_message_cache_control,
@@ -8940,6 +10021,7 @@ async function saveSettings() {
       openai_codex_user_agent:
         form.openai_codex_user_agent?.trim() || "",
       openai_allow_claude_code_codex_plugin: form.openai_allow_claude_code_codex_plugin,
+      oauth_account_header_rules: oauthAccountHeaderRulesJSON,
       // Payment configuration
       payment_enabled: form.payment_enabled,
       risk_control_enabled: form.risk_control_enabled,
@@ -9901,6 +10983,10 @@ async function handleDeleteProvider() {
 }
 
 onMounted(() => {
+  document.addEventListener(
+    "click",
+    handleClaudeSystemPromptAPIKeyAccountClickOutside,
+  );
   loadSettings();
   loadSubscriptionGroups();
   loadAdminApiKey();
@@ -9910,6 +10996,14 @@ onMounted(() => {
   loadRectifierSettings();
   loadBetaPolicySettings();
   loadProviders();
+});
+
+onUnmounted(() => {
+  document.removeEventListener(
+    "click",
+    handleClaudeSystemPromptAPIKeyAccountClickOutside,
+  );
+  claudeSystemPromptAPIKeyAccountSearchRunner.clearAll();
 });
 
 // =========================

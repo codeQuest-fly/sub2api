@@ -971,6 +971,12 @@ export default {
     imageUnit: ' images',
     userAgent: 'User-Agent',
     tabs: { usage: 'Usage', errors: 'Error Requests' },
+    requestStatus: 'Call status',
+    requestStatusAll: 'All',
+    requestStatusSuccess: 'Success',
+    requestStatusError: 'Error',
+    errorMessage: 'Error message',
+    viewErrorDetail: 'View detail',
     errors: {
       time: 'Time', model: 'Model', endpoint: 'Endpoint', status: 'Status',
       category: 'Category', platform: 'Platform', message: 'Message',
@@ -5720,6 +5726,10 @@ export default {
         claudeOAuthSystemPromptBlocks: 'Claude OAuth System Blocks',
         claudeOAuthSystemPromptBlocksPlaceholder: 'Leave empty to use the built-in 3 blocks. Supports an array or {"blocks": [...]}.',
         claudeOAuthSystemPromptBlocksHint: 'Each block is saved as JSON with enabled, type, text, and optional cache_control. {billing_header} stays dynamic per request; the Claude Code identity and expansion prompts can be edited directly or restored from presets.',
+        claudeSystemPromptAPIKeyAccounts: 'API Key injection accounts',
+        claudeSystemPromptAPIKeyAccountsPlaceholder: 'Search Anthropic API Key accounts...',
+        claudeSystemPromptAPIKeyAccountsHint: 'Selected Anthropic API Key accounts also inject the System Blocks above for non-Claude-Code requests. Empty means only OAuth/Setup Token accounts use the default injection.',
+        claudeSystemPromptAPIKeyAccountsRemove: 'Remove account',
         systemBlockTitle: 'System Block {index}',
         systemBlockPreset: 'Preset',
         systemBlockPresetBilling: 'Billing header',
@@ -5749,6 +5759,49 @@ export default {
         openaiAllowClaudeCodeCodexPlugin: "Allow using the Codex plugin in Claude Code",
         openaiAllowClaudeCodeCodexPluginDesc:
           "Global switch; only affects OpenAI OAuth accounts that have 'Codex official clients only' enabled. When on, all such accounts additionally allow requests from the Claude Code Codex plugin (exact match on originator=Claude Code) without per-account config; upstream requests remain pass-through.",
+        oauthAccountHeadersTitle: 'OAuth Account Custom Headers',
+        oauthAccountHeadersDescription:
+          'Filter OAuth/Setup Token upstream accounts by platform, account type, account ID, or account name, then set extra headers before forwarding upstream.',
+        oauthHeaderRuleAddRule: 'Add Rule',
+        oauthHeaderRuleNoRules: 'No header rules configured. OAuth upstream request headers are left untouched.',
+        oauthHeaderRuleTitle: 'Header Rule {index}',
+        oauthHeaderRuleHide: 'Hide rule details',
+        oauthHeaderRuleShow: 'Show rule details',
+        oauthHeaderRuleAllOAuthAccounts: 'All OAuth accounts',
+        oauthHeaderRulePlatforms: 'Platform Filter',
+        oauthHeaderRulePlatformsHint: 'Select no platform to match every platform.',
+        oauthHeaderRuleAccountTypes: 'Account Types',
+        oauthHeaderRuleAccountTypesHint: 'Select no type to match both OAuth and Setup Token.',
+        oauthHeaderRuleAccountIDs: 'Account IDs',
+        oauthHeaderRuleAccountIDsPlaceholder: 'Example: 12, 34, 56',
+        oauthHeaderRuleAccountIDsHint: 'Separate IDs with commas, spaces, or new lines. Leave empty to ignore account ID.',
+        oauthHeaderRuleNameContains: 'Account Name Contains',
+        oauthHeaderRuleNameContainsPlaceholder: 'Example: team-a',
+        oauthHeaderRuleNameRegex: 'Account Name Regex',
+        oauthHeaderRuleNameRegexPlaceholder: '^prod-.*',
+        oauthHeaderRuleNameRegexHint: 'Optional. The regular expression is validated before saving.',
+        oauthHeaderRuleHeaders: 'Header Settings',
+        oauthHeaderRuleAddHeader: 'Add Header',
+        oauthHeaderRuleHeaderName: 'Header Name',
+        oauthHeaderRuleHeaderNamePlaceholder: 'X-Custom-Header',
+        oauthHeaderRuleHeaderValue: 'Header Value',
+        oauthHeaderRuleHeaderValuePlaceholder: 'Leave empty to delete this header',
+        oauthHeaderRuleHeadersHint:
+          'An empty value deletes the matched header. Protected headers cannot be configured: Authorization, Cookie, Host, Content-Length, x-api-key, proxy/upgrade headers, and related connection headers.',
+        oauthHeaderRuleOrderHint:
+          'Rules run from top to bottom. Later rules override the same header from earlier rules. Applies only to OAuth/Setup Token accounts.',
+        oauthHeaderRuleInvalidAccountIDs:
+          'Header rule {index} has an invalid account ID: {token}',
+        oauthHeaderRuleInvalidRegex:
+          'Header rule {index} has an invalid account name regex.',
+        oauthHeaderRuleHeaderNameRequired:
+          'Header rule {index} contains an empty header name.',
+        oauthHeaderRuleHeaderNameInvalid:
+          'Header rule {index} has an invalid header name: {name}',
+        oauthHeaderRuleHeaderNameProtected:
+          'Header rule {index} cannot configure protected header: {name}',
+        oauthHeaderRuleHeaderValueTooLong:
+          'Header rule {index} has a header value that is too long: {name}',
       },
       webSearchEmulation: {
         title: 'Web Search Emulation',
