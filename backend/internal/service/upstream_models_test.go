@@ -90,8 +90,21 @@ func TestBuildUpstreamModelsRequestsForAPIKeyAccounts(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "https://anthropic.example.com/v1/models", anthropicReq.URL.String())
-	require.Equal(t, "anthropic-key", anthropicReq.Header.Get("x-api-key"))
+	require.Equal(t, "anthropic-key", getHeaderRaw(anthropicReq.Header, "x-api-key"))
+	require.Empty(t, getHeaderRaw(anthropicReq.Header, "authorization"))
 	require.Equal(t, "2023-06-01", anthropicReq.Header.Get("anthropic-version"))
+
+	anthropicHeaderReq, err := svc.buildAnthropicUpstreamModelsRequest(ctx, &Account{
+		Platform: PlatformAnthropic,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":  "authorization:Bearer model-token",
+			"base_url": "https://anthropic.example.com/v1",
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "Bearer model-token", getHeaderRaw(anthropicHeaderReq.Header, "authorization"))
+	require.Empty(t, getHeaderRaw(anthropicHeaderReq.Header, "x-api-key"))
 
 	openAIReq, err := svc.buildOpenAIUpstreamModelsRequest(ctx, &Account{
 		Platform: PlatformOpenAI,

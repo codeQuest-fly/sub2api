@@ -444,6 +444,14 @@ const (
 	SettingKeyOpenAIAllowClaudeCodeCodexPlugin = "openai_allow_claude_code_codex_plugin"
 	// SettingKeyOAuthAccountHeaderRules OAuth/SetupToken 上游转发自定义 Header 规则（JSON 数组）。
 	SettingKeyOAuthAccountHeaderRules = "oauth_account_header_rules"
+	// SettingKeyResponseBodyDeleteFields 非流式 JSON 响应体转发给客户端前需要删除的字段路径。
+	SettingKeyResponseBodyDeleteFields = "response_body_delete_fields"
+	// SettingKeyResponseSSEDeleteFields 流式 SSE data JSON 转发给客户端前需要删除的字段路径。
+	SettingKeyResponseSSEDeleteFields = "response_sse_delete_fields"
+	// SettingKeyResponseBodyReplaceRules 非流式 JSON 响应体转发给客户端前需要执行的字段替换规则。
+	SettingKeyResponseBodyReplaceRules = "response_body_replace_rules"
+	// SettingKeyResponseSSEReplaceRules 流式 SSE data JSON 转发给客户端前需要执行的字段替换规则。
+	SettingKeyResponseSSEReplaceRules = "response_sse_replace_rules"
 
 	// 余额不足提醒
 	SettingKeyBalanceLowNotifyEnabled     = "balance_low_notify_enabled"      // 全局开关

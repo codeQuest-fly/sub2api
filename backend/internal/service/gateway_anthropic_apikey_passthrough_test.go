@@ -726,7 +726,9 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_AppliesCustomHeaderRules(t *t
 			"account_types": ["apikey"],
 			"headers": {
 				"User-Agent": "claude-cli/2.1.179 (external, cli)",
-				"anthropic-client-version": "1.12603.1"
+				"anthropic-client-version": "1.12603.1",
+				"authorization": "Bearer copilot-token",
+				"x-api-key": ""
 			}
 		}
 	]`
@@ -765,7 +767,8 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_AppliesCustomHeaderRules(t *t
 	require.NoError(t, err)
 	require.Equal(t, "claude-cli/2.1.179 (external, cli)", getHeaderRaw(req.Header, "user-agent"))
 	require.Equal(t, "1.12603.1", getHeaderRaw(req.Header, "anthropic-client-version"))
-	require.Equal(t, "upstream-key", getHeaderRaw(req.Header, "x-api-key"))
+	require.Equal(t, "Bearer copilot-token", getHeaderRaw(req.Header, "authorization"))
+	require.Empty(t, getHeaderRaw(req.Header, "x-api-key"))
 
 	countTokensReq, err := svc.buildCountTokensRequestAnthropicAPIKeyPassthrough(
 		context.Background(),
@@ -777,7 +780,97 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_AppliesCustomHeaderRules(t *t
 	require.NoError(t, err)
 	require.Equal(t, "claude-cli/2.1.179 (external, cli)", getHeaderRaw(countTokensReq.Header, "user-agent"))
 	require.Equal(t, "1.12603.1", getHeaderRaw(countTokensReq.Header, "anthropic-client-version"))
-	require.Equal(t, "upstream-key", getHeaderRaw(countTokensReq.Header, "x-api-key"))
+	require.Equal(t, "Bearer copilot-token", getHeaderRaw(countTokensReq.Header, "authorization"))
+	require.Empty(t, getHeaderRaw(countTokensReq.Header, "x-api-key"))
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_APIKeyHeaderLineAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	c.Request.Header.Set("Authorization", "Bearer inbound-token")
+	c.Request.Header.Set("X-Api-Key", "inbound-api-key")
+
+	svc := &GatewayService{
+		cfg: &config.Config{
+			Security: config.SecurityConfig{
+				URLAllowlist: config.URLAllowlistConfig{
+					Enabled: false,
+				},
+			},
+		},
+	}
+	account := &Account{
+		ID:       202,
+		Name:     "copilot-max",
+		Platform: PlatformAnthropic,
+		Type:     AccountTypeAPIKey,
+	}
+	token := "authorization:Bearer copilot-token"
+
+	req, _, err := svc.buildUpstreamRequestAnthropicAPIKeyPassthrough(
+		context.Background(),
+		c,
+		account,
+		[]byte(`{"model":"claude-opus-4-7","messages":[]}`),
+		token,
+	)
+	require.NoError(t, err)
+	require.Equal(t, "Bearer copilot-token", getHeaderRaw(req.Header, "authorization"))
+	require.Empty(t, getHeaderRaw(req.Header, "x-api-key"))
+
+	countTokensReq, err := svc.buildCountTokensRequestAnthropicAPIKeyPassthrough(
+		context.Background(),
+		c,
+		account,
+		[]byte(`{"model":"claude-opus-4-7","messages":[]}`),
+		token,
+	)
+	require.NoError(t, err)
+	require.Equal(t, "Bearer copilot-token", getHeaderRaw(countTokensReq.Header, "authorization"))
+	require.Empty(t, getHeaderRaw(countTokensReq.Header, "x-api-key"))
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_GitHubCopilotAPIKeyUsesBearer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	svc := &GatewayService{
+		cfg: &config.Config{
+			Security: config.SecurityConfig{
+				URLAllowlist: config.URLAllowlistConfig{
+					Enabled: false,
+				},
+			},
+		},
+	}
+	account := &Account{
+		ID:       203,
+		Name:     "copilot-max",
+		Platform: PlatformAnthropic,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":  "gho_copilot-token",
+			"base_url": "https://api.individual.githubcopilot.com",
+		},
+	}
+
+	req, _, err := svc.buildUpstreamRequestAnthropicAPIKeyPassthrough(
+		context.Background(),
+		c,
+		account,
+		[]byte(`{"model":"claude-opus-4-7","messages":[]}`),
+		account.GetCredential("api_key"),
+	)
+	require.NoError(t, err)
+	require.Equal(t, "https://api.individual.githubcopilot.com/v1/messages?beta=true", req.URL.String())
+	require.Equal(t, "Bearer gho_copilot-token", getHeaderRaw(req.Header, "authorization"))
+	require.Empty(t, getHeaderRaw(req.Header, "x-api-key"))
 }
 
 func TestGatewayService_AnthropicOAuth_NotAffectedByAPIKeyPassthroughToggle(t *testing.T) {

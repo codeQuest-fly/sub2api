@@ -262,6 +262,10 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		OpenAICodexUserAgent:                             settings.OpenAICodexUserAgent,
 		OpenAIAllowClaudeCodeCodexPlugin:                 settings.OpenAIAllowClaudeCodeCodexPlugin,
 		OAuthAccountHeaderRules:                          settings.OAuthAccountHeaderRules,
+		ResponseBodyDeleteFields:                         settings.ResponseBodyDeleteFields,
+		ResponseSSEDeleteFields:                          settings.ResponseSSEDeleteFields,
+		ResponseBodyReplaceRules:                         settings.ResponseBodyReplaceRules,
+		ResponseSSEReplaceRules:                          settings.ResponseSSEReplaceRules,
 		WebSearchEmulationEnabled:                        settings.WebSearchEmulationEnabled,
 		PaymentVisibleMethodAlipaySource:                 settings.PaymentVisibleMethodAlipaySource,
 		PaymentVisibleMethodWxpaySource:                  settings.PaymentVisibleMethodWxpaySource,
@@ -598,6 +602,10 @@ type UpdateSettingsRequest struct {
 	OpenAICodexUserAgent                             *string `json:"openai_codex_user_agent"`
 	OpenAIAllowClaudeCodeCodexPlugin                 *bool   `json:"openai_allow_claude_code_codex_plugin"`
 	OAuthAccountHeaderRules                          *string `json:"oauth_account_header_rules"`
+	ResponseBodyDeleteFields                         *string `json:"response_body_delete_fields"`
+	ResponseSSEDeleteFields                          *string `json:"response_sse_delete_fields"`
+	ResponseBodyReplaceRules                         *string `json:"response_body_replace_rules"`
+	ResponseSSEReplaceRules                          *string `json:"response_sse_replace_rules"`
 
 	// Payment visible method routing
 	PaymentVisibleMethodAlipaySource  *string `json:"payment_visible_method_alipay_source"`
@@ -1713,6 +1721,30 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.OAuthAccountHeaderRules
 		}(),
+		ResponseBodyDeleteFields: func() string {
+			if req.ResponseBodyDeleteFields != nil {
+				return *req.ResponseBodyDeleteFields
+			}
+			return previousSettings.ResponseBodyDeleteFields
+		}(),
+		ResponseSSEDeleteFields: func() string {
+			if req.ResponseSSEDeleteFields != nil {
+				return *req.ResponseSSEDeleteFields
+			}
+			return previousSettings.ResponseSSEDeleteFields
+		}(),
+		ResponseBodyReplaceRules: func() string {
+			if req.ResponseBodyReplaceRules != nil {
+				return *req.ResponseBodyReplaceRules
+			}
+			return previousSettings.ResponseBodyReplaceRules
+		}(),
+		ResponseSSEReplaceRules: func() string {
+			if req.ResponseSSEReplaceRules != nil {
+				return *req.ResponseSSEReplaceRules
+			}
+			return previousSettings.ResponseSSEReplaceRules
+		}(),
 		PaymentVisibleMethodAlipaySource: func() string {
 			if req.PaymentVisibleMethodAlipaySource != nil {
 				return strings.TrimSpace(*req.PaymentVisibleMethodAlipaySource)
@@ -2095,6 +2127,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		OpenAICodexUserAgent:                             updatedSettings.OpenAICodexUserAgent,
 		OpenAIAllowClaudeCodeCodexPlugin:                 updatedSettings.OpenAIAllowClaudeCodeCodexPlugin,
 		OAuthAccountHeaderRules:                          updatedSettings.OAuthAccountHeaderRules,
+		ResponseBodyDeleteFields:                         updatedSettings.ResponseBodyDeleteFields,
+		ResponseSSEDeleteFields:                          updatedSettings.ResponseSSEDeleteFields,
+		ResponseBodyReplaceRules:                         updatedSettings.ResponseBodyReplaceRules,
+		ResponseSSEReplaceRules:                          updatedSettings.ResponseSSEReplaceRules,
 		PaymentVisibleMethodAlipaySource:                 updatedSettings.PaymentVisibleMethodAlipaySource,
 		PaymentVisibleMethodWxpaySource:                  updatedSettings.PaymentVisibleMethodWxpaySource,
 		PaymentVisibleMethodAlipayEnabled:                updatedSettings.PaymentVisibleMethodAlipayEnabled,
@@ -2582,6 +2618,18 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	}
 	if before.OAuthAccountHeaderRules != after.OAuthAccountHeaderRules {
 		changed = append(changed, "oauth_account_header_rules")
+	}
+	if before.ResponseBodyDeleteFields != after.ResponseBodyDeleteFields {
+		changed = append(changed, "response_body_delete_fields")
+	}
+	if before.ResponseSSEDeleteFields != after.ResponseSSEDeleteFields {
+		changed = append(changed, "response_sse_delete_fields")
+	}
+	if before.ResponseBodyReplaceRules != after.ResponseBodyReplaceRules {
+		changed = append(changed, "response_body_replace_rules")
+	}
+	if before.ResponseSSEReplaceRules != after.ResponseSSEReplaceRules {
+		changed = append(changed, "response_sse_replace_rules")
 	}
 	if before.PaymentVisibleMethodAlipaySource != after.PaymentVisibleMethodAlipaySource {
 		changed = append(changed, "payment_visible_method_alipay_source")

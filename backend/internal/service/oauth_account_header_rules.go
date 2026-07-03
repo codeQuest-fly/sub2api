@@ -17,10 +17,8 @@ const (
 )
 
 var blockedOAuthAccountHeaderNames = map[string]struct{}{
-	"authorization":       {},
 	"cookie":              {},
 	"set-cookie":          {},
-	"x-api-key":           {},
 	"x-goog-api-key":      {},
 	"host":                {},
 	"content-length":      {},

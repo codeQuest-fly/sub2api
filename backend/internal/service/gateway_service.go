@@ -5747,11 +5747,8 @@ func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
 	}
 
 	// 覆盖入站鉴权残留，并注入上游认证
-	req.Header.Del("authorization")
-	req.Header.Del("x-api-key")
-	req.Header.Del("x-goog-api-key")
 	req.Header.Del("cookie")
-	setHeaderRaw(req.Header, "x-api-key", token)
+	setAnthropicAPIKeyAuthHeaderForBaseURL(req.Header, token, baseURL)
 
 	if getHeaderRaw(req.Header, "content-type") == "" {
 		setHeaderRaw(req.Header, "content-type", "application/json")
@@ -5808,6 +5805,8 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	var firstTokenMs *int
 	clientDisconnected := false
 	sawTerminalEvent := false
+	sseDeleteFields := getGatewayResponseSSEDeleteFields(ctx, s.settingService)
+	sseReplaceRules := getGatewayResponseSSEReplaceRules(ctx, s.settingService)
 
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
@@ -5939,7 +5938,11 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			}
 
 			if !clientDisconnected {
-				restored := string(reverseToolNamesIfPresent(c, []byte(line)))
+				clientLine := line
+				if cleaned, ok := transformJSONFieldsInSSEDataLine(clientLine, sseDeleteFields, sseReplaceRules); ok {
+					clientLine = cleaned
+				}
+				restored := string(reverseToolNamesIfPresent(c, []byte(clientLine)))
 				if _, err := io.WriteString(w, restored); err != nil {
 					clientDisconnected = true
 					logger.LegacyPrintf("service.gateway", "[Anthropic passthrough] Client disconnected during streaming, continue draining upstream for usage: account=%d", account.ID)
@@ -6192,6 +6195,13 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 		contentType = "application/json"
 	}
 	body = reverseToolNamesIfPresent(c, body)
+	if cleaned, ok := transformJSONResponseFields(
+		body,
+		getGatewayResponseBodyDeleteFields(ctx, s.settingService),
+		getGatewayResponseBodyReplaceRules(ctx, s.settingService),
+	); ok {
+		body = cleaned
+	}
 	c.Data(resp.StatusCode, contentType, body)
 	return usage, nil
 }
@@ -6725,6 +6735,13 @@ func (s *GatewayService) handleBedrockNonStreamingResponse(
 	body = transformBedrockInvocationMetrics(body)
 
 	usage := parseClaudeUsageFromResponseBody(body)
+	if cleaned, ok := transformJSONResponseFields(
+		body,
+		getGatewayResponseBodyDeleteFields(ctx, s.settingService),
+		getGatewayResponseBodyReplaceRules(ctx, s.settingService),
+	); ok {
+		body = cleaned
+	}
 
 	c.Header("Content-Type", "application/json")
 	if v := resp.Header.Get("x-amzn-requestid"); v != "" {
@@ -6840,7 +6857,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	if tokenType == "oauth" {
 		setHeaderRaw(req.Header, "authorization", "Bearer "+token)
 	} else {
-		setHeaderRaw(req.Header, "x-api-key", token)
+		setAnthropicAPIKeyAuthHeaderForBaseURL(req.Header, token, account.GetBaseURL())
 	}
 
 	// 白名单透传 headers
@@ -8334,6 +8351,8 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	needModelReplace := originalModel != mappedModel
 	clientDisconnected := false // 客户端断开标志，断开后继续读取上游以获取完整usage
 	sawTerminalEvent := false
+	sseDeleteFields := getGatewayResponseSSEDeleteFields(ctx, s.settingService)
+	sseReplaceRules := getGatewayResponseSSEReplaceRules(ctx, s.settingService)
 
 	pendingEventLines := make([]string, 0, 4)
 
@@ -8363,6 +8382,19 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			return []string{strings.Join(lines, "\n") + "\n\n"}, "", nil, nil
 		}
 
+		buildClientBlock := func(eventName, dataLine string) string {
+			clientDataLine := dataLine
+			if cleaned, ok := transformJSONResponseFields([]byte(clientDataLine), sseDeleteFields, sseReplaceRules); ok {
+				clientDataLine = string(cleaned)
+			}
+			block := ""
+			if eventName != "" {
+				block = "event: " + eventName + "\n"
+			}
+			block += "data: " + clientDataLine + "\n\n"
+			return block
+		}
+
 		if dataLine == "[DONE]" {
 			sawTerminalEvent = true
 			block := ""
@@ -8376,12 +8408,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		var event map[string]any
 		if err := json.Unmarshal([]byte(dataLine), &event); err != nil {
 			// JSON 解析失败，直接透传原始数据
-			block := ""
-			if eventName != "" {
-				block = "event: " + eventName + "\n"
-			}
-			block += "data: " + dataLine + "\n\n"
-			return []string{block}, dataLine, nil, nil
+			return []string{buildClientBlock(eventName, dataLine)}, dataLine, nil, nil
 		}
 
 		eventType, _ := event["type"].(string)
@@ -8435,31 +8462,16 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			sawTerminalEvent = true
 		}
 		if !eventChanged {
-			block := ""
-			if eventName != "" {
-				block = "event: " + eventName + "\n"
-			}
-			block += "data: " + dataLine + "\n\n"
-			return []string{block}, dataLine, usagePatch, nil
+			return []string{buildClientBlock(eventName, dataLine)}, dataLine, usagePatch, nil
 		}
 
 		newData, err := json.Marshal(event)
 		if err != nil {
 			// 序列化失败，直接透传原始数据
-			block := ""
-			if eventName != "" {
-				block = "event: " + eventName + "\n"
-			}
-			block += "data: " + dataLine + "\n\n"
-			return []string{block}, dataLine, usagePatch, nil
+			return []string{buildClientBlock(eventName, dataLine)}, dataLine, usagePatch, nil
 		}
 
-		block := ""
-		if eventName != "" {
-			block = "event: " + eventName + "\n"
-		}
-		block += "data: " + string(newData) + "\n\n"
-		return []string{block}, string(newData), usagePatch, nil
+		return []string{buildClientBlock(eventName, string(newData))}, string(newData), usagePatch, nil
 	}
 
 	for {
@@ -8894,6 +8906,13 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 	}
 
 	body = reverseToolNamesIfPresent(c, body)
+	if cleaned, ok := transformJSONResponseFields(
+		body,
+		getGatewayResponseBodyDeleteFields(ctx, s.settingService),
+		getGatewayResponseBodyReplaceRules(ctx, s.settingService),
+	); ok {
+		body = cleaned
+	}
 
 	// 写入响应
 	c.Data(resp.StatusCode, contentType, body)
@@ -10351,11 +10370,8 @@ func (s *GatewayService) buildCountTokensRequestAnthropicAPIKeyPassthrough(
 		}
 	}
 
-	req.Header.Del("authorization")
-	req.Header.Del("x-api-key")
-	req.Header.Del("x-goog-api-key")
 	req.Header.Del("cookie")
-	req.Header.Set("x-api-key", token)
+	setAnthropicAPIKeyAuthHeaderForBaseURL(req.Header, token, account.GetBaseURL())
 
 	if req.Header.Get("content-type") == "" {
 		req.Header.Set("content-type", "application/json")
@@ -10452,7 +10468,7 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 	if tokenType == "oauth" {
 		setHeaderRaw(req.Header, "authorization", "Bearer "+token)
 	} else {
-		setHeaderRaw(req.Header, "x-api-key", token)
+		setAnthropicAPIKeyAuthHeaderForBaseURL(req.Header, token, account.GetBaseURL())
 	}
 
 	// 白名单透传 headers（恢复真实 wire casing）

@@ -4278,6 +4278,126 @@
                 <Toggle v-model="form.openai_allow_claude_code_codex_plugin" />
               </div>
 
+              <div class="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label
+                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.responseBodyDeleteFields",
+                      )
+                    }}
+                  </label>
+                  <textarea
+                    v-model="form.response_body_delete_fields"
+                    rows="6"
+                    class="input w-full resize-y font-mono text-xs leading-5"
+                    :placeholder="
+                      t(
+                        'admin.settings.gatewayForwarding.responseBodyDeleteFieldsPlaceholder',
+                      )
+                    "
+                  />
+                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.responseBodyDeleteFieldsHint",
+                      )
+                    }}
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.responseSSEDeleteFields",
+                      )
+                    }}
+                  </label>
+                  <textarea
+                    v-model="form.response_sse_delete_fields"
+                    rows="6"
+                    class="input w-full resize-y font-mono text-xs leading-5"
+                    :placeholder="
+                      t(
+                        'admin.settings.gatewayForwarding.responseSSEDeleteFieldsPlaceholder',
+                      )
+                    "
+                  />
+                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.responseSSEDeleteFieldsHint",
+                      )
+                    }}
+                  </p>
+                </div>
+              </div>
+
+              <div class="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label
+                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.responseBodyReplaceRules",
+                      )
+                    }}
+                  </label>
+                  <textarea
+                    v-model="form.response_body_replace_rules"
+                    rows="6"
+                    class="input w-full resize-y font-mono text-xs leading-5"
+                    :placeholder="
+                      t(
+                        'admin.settings.gatewayForwarding.responseBodyReplaceRulesPlaceholder',
+                      )
+                    "
+                  />
+                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.responseBodyReplaceRulesHint",
+                      )
+                    }}
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.responseSSEReplaceRules",
+                      )
+                    }}
+                  </label>
+                  <textarea
+                    v-model="form.response_sse_replace_rules"
+                    rows="6"
+                    class="input w-full resize-y font-mono text-xs leading-5"
+                    :placeholder="
+                      t(
+                        'admin.settings.gatewayForwarding.responseSSEReplaceRulesPlaceholder',
+                      )
+                    "
+                  />
+                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.responseSSEReplaceRulesHint",
+                      )
+                    }}
+                  </p>
+                </div>
+              </div>
+
               <!-- OAuth account upstream custom headers -->
               <div
                 class="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-dark-700 dark:bg-dark-800/60"
@@ -8283,10 +8403,8 @@ interface OAuthAccountHeaderRuleFormItem {
 }
 
 const oauthAccountHeaderBlockedHeaderNames = new Set([
-  "authorization",
   "cookie",
   "set-cookie",
-  "x-api-key",
   "x-goog-api-key",
   "host",
   "content-length",
@@ -9023,6 +9141,10 @@ const form = reactive<SettingsForm>({
   openai_codex_user_agent: "",
   openai_allow_claude_code_codex_plugin: false,
   oauth_account_header_rules: "[]",
+  response_body_delete_fields: "",
+  response_sse_delete_fields: "",
+  response_body_replace_rules: "",
+  response_sse_replace_rules: "",
   // 余额、订阅到期与账号限额通知
   balance_low_notify_enabled: false,
   balance_low_notify_threshold: 0,
@@ -10175,8 +10297,17 @@ async function saveSettings() {
         form.antigravity_user_agent_version?.trim() || "",
       openai_codex_user_agent:
         form.openai_codex_user_agent?.trim() || "",
-      openai_allow_claude_code_codex_plugin: form.openai_allow_claude_code_codex_plugin,
+      openai_allow_claude_code_codex_plugin:
+        form.openai_allow_claude_code_codex_plugin,
       oauth_account_header_rules: oauthAccountHeaderRulesJSON,
+      response_body_delete_fields:
+        form.response_body_delete_fields?.trim() || "",
+      response_sse_delete_fields:
+        form.response_sse_delete_fields?.trim() || "",
+      response_body_replace_rules:
+        form.response_body_replace_rules?.trim() || "",
+      response_sse_replace_rules:
+        form.response_sse_replace_rules?.trim() || "",
       // Payment configuration
       payment_enabled: form.payment_enabled,
       risk_control_enabled: form.risk_control_enabled,

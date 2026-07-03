@@ -111,6 +111,10 @@ type cachedGatewayForwardingSettings struct {
 	claudeOAuthSystemPromptBlocks                    string
 	claudeOAuthSystemPromptInjectionAPIKeyAccountIDs string
 	oauthAccountHeaderRules                          string
+	responseBodyDeleteFields                         string
+	responseSSEDeleteFields                          string
+	responseBodyReplaceRules                         string
+	responseSSEReplaceRules                          string
 	anthropicCacheTTL1hInjection                     bool
 	rewriteMessageCacheControl                       bool
 	expiresAt                                        int64 // unix nano
@@ -1928,6 +1932,26 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		return nil, err
 	}
 	updates[SettingKeyOAuthAccountHeaderRules] = strings.TrimSpace(settings.OAuthAccountHeaderRules)
+	responseBodyDeleteFields, err := NormalizeResponseDeleteFieldsConfig(settings.ResponseBodyDeleteFields)
+	if err != nil {
+		return nil, err
+	}
+	updates[SettingKeyResponseBodyDeleteFields] = responseBodyDeleteFields
+	responseSSEDeleteFields, err := NormalizeResponseDeleteFieldsConfig(settings.ResponseSSEDeleteFields)
+	if err != nil {
+		return nil, err
+	}
+	updates[SettingKeyResponseSSEDeleteFields] = responseSSEDeleteFields
+	responseBodyReplaceRules, err := NormalizeResponseReplaceRulesConfig(settings.ResponseBodyReplaceRules)
+	if err != nil {
+		return nil, err
+	}
+	updates[SettingKeyResponseBodyReplaceRules] = responseBodyReplaceRules
+	responseSSEReplaceRules, err := NormalizeResponseReplaceRulesConfig(settings.ResponseSSEReplaceRules)
+	if err != nil {
+		return nil, err
+	}
+	updates[SettingKeyResponseSSEReplaceRules] = responseSSEReplaceRules
 	updates[SettingKeyEnableAnthropicCacheTTL1hInjection] = strconv.FormatBool(settings.EnableAnthropicCacheTTL1hInjection)
 	updates[SettingKeyRewriteMessageCacheControl] = strconv.FormatBool(settings.RewriteMessageCacheControl)
 	updates[SettingKeyAntigravityUserAgentVersion] = antigravity.NormalizeUserAgentVersion(settings.AntigravityUserAgentVersion)
@@ -2062,6 +2086,10 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 		claudeOAuthSystemPromptBlocks:                    settings.ClaudeOAuthSystemPromptBlocks,
 		claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: settings.ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
 		oauthAccountHeaderRules:                          settings.OAuthAccountHeaderRules,
+		responseBodyDeleteFields:                         settings.ResponseBodyDeleteFields,
+		responseSSEDeleteFields:                          settings.ResponseSSEDeleteFields,
+		responseBodyReplaceRules:                         settings.ResponseBodyReplaceRules,
+		responseSSEReplaceRules:                          settings.ResponseSSEReplaceRules,
 		anthropicCacheTTL1hInjection:                     settings.EnableAnthropicCacheTTL1hInjection,
 		rewriteMessageCacheControl:                       settings.RewriteMessageCacheControl,
 		expiresAt:                                        time.Now().Add(gatewayForwardingCacheTTL).UnixNano(),
@@ -2271,7 +2299,8 @@ type gatewayForwardingSettingsResult struct {
 	fp, mp, cch, claudeOAuthSystemPromptInjection, cacheTTL1h, rewriteMessageCacheControl bool
 	claudeOAuthSystemPrompt, claudeOAuthSystemPromptBlocks                                string
 	claudeOAuthSystemPromptInjectionAPIKeyAccountIDs                                      string
-	oauthAccountHeaderRules                                                               string
+	oauthAccountHeaderRules, responseBodyDeleteFields, responseSSEDeleteFields            string
+	responseBodyReplaceRules, responseSSEReplaceRules                                     string
 }
 
 func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context) gatewayForwardingSettingsResult {
@@ -2286,6 +2315,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 				claudeOAuthSystemPromptBlocks:    cached.claudeOAuthSystemPromptBlocks,
 				claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: cached.claudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
 				oauthAccountHeaderRules:                          cached.oauthAccountHeaderRules,
+				responseBodyDeleteFields:                         cached.responseBodyDeleteFields,
+				responseSSEDeleteFields:                          cached.responseSSEDeleteFields,
+				responseBodyReplaceRules:                         cached.responseBodyReplaceRules,
+				responseSSEReplaceRules:                          cached.responseSSEReplaceRules,
 				cacheTTL1h:                                       cached.anthropicCacheTTL1hInjection,
 				rewriteMessageCacheControl:                       cached.rewriteMessageCacheControl,
 			}
@@ -2303,6 +2336,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 					claudeOAuthSystemPromptBlocks:    cached.claudeOAuthSystemPromptBlocks,
 					claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: cached.claudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
 					oauthAccountHeaderRules:                          cached.oauthAccountHeaderRules,
+					responseBodyDeleteFields:                         cached.responseBodyDeleteFields,
+					responseSSEDeleteFields:                          cached.responseSSEDeleteFields,
+					responseBodyReplaceRules:                         cached.responseBodyReplaceRules,
+					responseSSEReplaceRules:                          cached.responseSSEReplaceRules,
 					cacheTTL1h:                                       cached.anthropicCacheTTL1hInjection,
 					rewriteMessageCacheControl:                       cached.rewriteMessageCacheControl,
 				}, nil
@@ -2319,6 +2356,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			SettingKeyClaudeOAuthSystemPromptBlocks,
 			SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
 			SettingKeyOAuthAccountHeaderRules,
+			SettingKeyResponseBodyDeleteFields,
+			SettingKeyResponseSSEDeleteFields,
+			SettingKeyResponseBodyReplaceRules,
+			SettingKeyResponseSSEReplaceRules,
 			SettingKeyEnableAnthropicCacheTTL1hInjection,
 			SettingKeyRewriteMessageCacheControl,
 		})
@@ -2349,6 +2390,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 		systemPromptBlocks := values[SettingKeyClaudeOAuthSystemPromptBlocks]
 		systemPromptInjectionAPIKeyAccountIDs := values[SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs]
 		oauthAccountHeaderRules := values[SettingKeyOAuthAccountHeaderRules]
+		responseBodyDeleteFields := values[SettingKeyResponseBodyDeleteFields]
+		responseSSEDeleteFields := values[SettingKeyResponseSSEDeleteFields]
+		responseBodyReplaceRules := values[SettingKeyResponseBodyReplaceRules]
+		responseSSEReplaceRules := values[SettingKeyResponseSSEReplaceRules]
 		cacheTTL1h := values[SettingKeyEnableAnthropicCacheTTL1hInjection] == "true"
 		rewriteMessageCacheControl := s.defaultRewriteMessageCacheControl()
 		if v, ok := values[SettingKeyRewriteMessageCacheControl]; ok && v != "" {
@@ -2363,6 +2408,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			claudeOAuthSystemPromptBlocks:                    systemPromptBlocks,
 			claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: systemPromptInjectionAPIKeyAccountIDs,
 			oauthAccountHeaderRules:                          oauthAccountHeaderRules,
+			responseBodyDeleteFields:                         responseBodyDeleteFields,
+			responseSSEDeleteFields:                          responseSSEDeleteFields,
+			responseBodyReplaceRules:                         responseBodyReplaceRules,
+			responseSSEReplaceRules:                          responseSSEReplaceRules,
 			anthropicCacheTTL1hInjection:                     cacheTTL1h,
 			rewriteMessageCacheControl:                       rewriteMessageCacheControl,
 			expiresAt:                                        time.Now().Add(gatewayForwardingCacheTTL).UnixNano(),
@@ -2376,6 +2425,10 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			claudeOAuthSystemPromptBlocks:    systemPromptBlocks,
 			claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: systemPromptInjectionAPIKeyAccountIDs,
 			oauthAccountHeaderRules:                          oauthAccountHeaderRules,
+			responseBodyDeleteFields:                         responseBodyDeleteFields,
+			responseSSEDeleteFields:                          responseSSEDeleteFields,
+			responseBodyReplaceRules:                         responseBodyReplaceRules,
+			responseSSEReplaceRules:                          responseSSEReplaceRules,
 			cacheTTL1h:                                       cacheTTL1h,
 			rewriteMessageCacheControl:                       rewriteMessageCacheControl,
 		}, nil
@@ -2414,6 +2467,22 @@ func (s *SettingService) GetClaudeOAuthSystemPromptInjectionSettings(ctx context
 
 func (s *SettingService) GetOAuthAccountHeaderRules(ctx context.Context) string {
 	return s.getGatewayForwardingSettingsCached(ctx).oauthAccountHeaderRules
+}
+
+func (s *SettingService) GetResponseBodyDeleteFields(ctx context.Context) string {
+	return s.getGatewayForwardingSettingsCached(ctx).responseBodyDeleteFields
+}
+
+func (s *SettingService) GetResponseSSEDeleteFields(ctx context.Context) string {
+	return s.getGatewayForwardingSettingsCached(ctx).responseSSEDeleteFields
+}
+
+func (s *SettingService) GetResponseBodyReplaceRules(ctx context.Context) string {
+	return s.getGatewayForwardingSettingsCached(ctx).responseBodyReplaceRules
+}
+
+func (s *SettingService) GetResponseSSEReplaceRules(ctx context.Context) string {
+	return s.getGatewayForwardingSettingsCached(ctx).responseSSEReplaceRules
 }
 
 // IsEmailVerifyEnabled 检查是否开启邮件验证
@@ -2904,6 +2973,10 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyAntigravityUserAgentVersion:                      "",
 		SettingKeyOpenAICodexUserAgent:                             "",
 		SettingKeyOAuthAccountHeaderRules:                          "[]",
+		SettingKeyResponseBodyDeleteFields:                         "",
+		SettingKeyResponseSSEDeleteFields:                          "",
+		SettingKeyResponseBodyReplaceRules:                         "",
+		SettingKeyResponseSSEReplaceRules:                          "",
 		SettingPaymentVisibleMethodAlipaySource:                    "",
 		SettingPaymentVisibleMethodWxpaySource:                     "",
 		SettingPaymentVisibleMethodAlipayEnabled:                   "false",
@@ -3437,6 +3510,10 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.OpenAICodexUserAgent = strings.TrimSpace(settings[SettingKeyOpenAICodexUserAgent])
 	result.OpenAIAllowClaudeCodeCodexPlugin = settings[SettingKeyOpenAIAllowClaudeCodeCodexPlugin] == "true"
 	result.OAuthAccountHeaderRules = settings[SettingKeyOAuthAccountHeaderRules]
+	result.ResponseBodyDeleteFields = settings[SettingKeyResponseBodyDeleteFields]
+	result.ResponseSSEDeleteFields = settings[SettingKeyResponseSSEDeleteFields]
+	result.ResponseBodyReplaceRules = settings[SettingKeyResponseBodyReplaceRules]
+	result.ResponseSSEReplaceRules = settings[SettingKeyResponseSSEReplaceRules]
 
 	// Web search emulation: quick enabled check from the JSON config
 	if raw := settings[SettingKeyWebSearchEmulationConfig]; raw != "" {

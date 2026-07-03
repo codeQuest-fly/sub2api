@@ -3395,7 +3395,7 @@ export default {
       baseUrlHint: 'Leave default for official Anthropic API',
       apiKeyRequired: 'API Key *',
       apiKeyPlaceholder: 'sk-ant-api03-...',
-      apiKeyHint: 'Your Claude Console API Key',
+      apiKeyHint: 'Your Claude Console API Key. Header-line format is also supported, for example: authorization:Bearer ...',
       // OpenAI specific hints
       openai: {
         baseUrlHint: 'Leave default for official OpenAI API',
@@ -5764,6 +5764,26 @@ export default {
         openaiAllowClaudeCodeCodexPlugin: "Allow using the Codex plugin in Claude Code",
         openaiAllowClaudeCodeCodexPluginDesc:
           "Global switch; only affects OpenAI OAuth accounts that have 'Codex official clients only' enabled. When on, all such accounts additionally allow requests from the Claude Code Codex plugin (exact match on originator=Claude Code) without per-account config; upstream requests remain pass-through.",
+        responseBodyDeleteFields: 'Response Body Fields',
+        responseBodyDeleteFieldsPlaceholder:
+          'copilot_usage\nusage.output_tokens_details.thinking_tokens',
+        responseBodyDeleteFieldsHint:
+          'Delete these fields before non-streaming JSON responses are sent to clients. One dot path per line; comma-separated text and JSON arrays are also accepted.',
+        responseSSEDeleteFields: 'SSE Data Fields',
+        responseSSEDeleteFieldsPlaceholder:
+          'copilot_usage\nmessage.usage.inference_geo',
+        responseSSEDeleteFieldsHint:
+          'Only data: lines whose payload is JSON are modified. [DONE] and non-JSON payloads are preserved. Use one dot path per line.',
+        responseBodyReplaceRules: 'Response Body Replace Rules',
+        responseBodyReplaceRulesPlaceholder:
+          'id msg_vrtx -> msg_\n[{"path":"message.id","from":"msg_vrtx","to":"msg_"}]',
+        responseBodyReplaceRulesHint:
+          'Replace string field values before non-streaming JSON responses are sent to clients. A bare field name recursively matches all fields with that name; a dotted path only matches that path.',
+        responseSSEReplaceRules: 'SSE Data Replace Rules',
+        responseSSEReplaceRulesPlaceholder:
+          'id msg_vrtx -> msg_\n[{"path":"message.id","from":"msg_vrtx","to":"msg_"}]',
+        responseSSEReplaceRulesHint:
+          'Only data: lines whose payload is JSON are modified. Rule format is the same as response body replace rules.',
         oauthAccountHeadersTitle: 'Account Custom Headers',
         oauthAccountHeadersDescription:
           'Filter OAuth/Setup Token and Anthropic API Key upstream accounts by platform, account type, account ID, or account name, then force-set extra headers before forwarding upstream.',
@@ -5802,7 +5822,7 @@ export default {
         oauthHeaderRuleHeaderValue: 'Header Value',
         oauthHeaderRuleHeaderValuePlaceholder: 'Leave empty to delete this header',
         oauthHeaderRuleHeadersHint:
-          'An empty value deletes the matched header. Protected headers cannot be configured: Authorization, Cookie, Host, Content-Length, x-api-key, proxy/upgrade headers, and related connection headers.',
+          'Authorization and x-api-key are allowed and override injected upstream auth. An empty value deletes the matched header. Protected headers still cannot be configured: Cookie, Host, Content-Length, proxy/upgrade headers, and related connection headers.',
         oauthHeaderRuleOrderHint:
           'Rules run from top to bottom. Later rules override the same header from earlier rules and finally override matching request headers. Claude Console API Key accounts must be selected explicitly.',
         oauthHeaderRuleInvalidAccountIDs:

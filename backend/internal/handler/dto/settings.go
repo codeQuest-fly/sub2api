@@ -191,6 +191,10 @@ type SystemSettings struct {
 	OpenAICodexUserAgent                             string `json:"openai_codex_user_agent"`
 	OpenAIAllowClaudeCodeCodexPlugin                 bool   `json:"openai_allow_claude_code_codex_plugin"`
 	OAuthAccountHeaderRules                          string `json:"oauth_account_header_rules"`
+	ResponseBodyDeleteFields                         string `json:"response_body_delete_fields"`
+	ResponseSSEDeleteFields                          string `json:"response_sse_delete_fields"`
+	ResponseBodyReplaceRules                         string `json:"response_body_replace_rules"`
+	ResponseSSEReplaceRules                          string `json:"response_sse_replace_rules"`
 
 	// Web Search Emulation
 	WebSearchEmulationEnabled bool `json:"web_search_emulation_enabled"`

@@ -3543,7 +3543,7 @@ export default {
       baseUrlHint: '留空使用官方 Anthropic API',
       apiKeyRequired: 'API Key *',
       apiKeyPlaceholder: 'sk-ant-api03-...',
-      apiKeyHint: '您的 Claude Console API Key',
+      apiKeyHint: '您的 Claude Console API Key。也支持 Header 行格式，例如：authorization:Bearer ...',
       // OpenAI specific hints
       openai: {
         baseUrlHint: '留空使用官方 OpenAI API',
@@ -5918,6 +5918,26 @@ export default {
         openaiAllowClaudeCodeCodexPlugin: '允许在 Claude Code 中使用 Codex 插件',
         openaiAllowClaudeCodeCodexPluginDesc:
           '全局开关，仅对已开启「仅允许 Codex 官方客户端」的 OpenAI OAuth 账号生效。开启后，所有此类账号都额外放行通过 Claude Code 的 Codex 插件发起的请求（精确匹配 originator=Claude Code），无需逐账号配置；上游请求仍保持透传。',
+        responseBodyDeleteFields: '响应 Body 删除字段',
+        responseBodyDeleteFieldsPlaceholder:
+          'copilot_usage\nusage.output_tokens_details.thinking_tokens',
+        responseBodyDeleteFieldsHint:
+          '非流式 JSON 响应写回客户端前删除这些字段。每行一个点号路径，也兼容逗号分隔或 JSON 数组。',
+        responseSSEDeleteFields: 'SSE 块删除字段',
+        responseSSEDeleteFieldsPlaceholder:
+          'copilot_usage\nmessage.usage.inference_geo',
+        responseSSEDeleteFieldsHint:
+          '流式响应中仅处理 data: 后面是 JSON 的行；[DONE] 和非 JSON 内容会保持原样。每行一个点号路径。',
+        responseBodyReplaceRules: '响应 Body 替换规则',
+        responseBodyReplaceRulesPlaceholder:
+          'id msg_vrtx -> msg_\n[{"path":"message.id","from":"msg_vrtx","to":"msg_"}]',
+        responseBodyReplaceRulesHint:
+          '非流式 JSON 响应写回客户端前按规则替换字符串字段值。单字段名会递归匹配所有同名字段，点号路径只匹配指定路径。',
+        responseSSEReplaceRules: 'SSE 块替换规则',
+        responseSSEReplaceRulesPlaceholder:
+          'id msg_vrtx -> msg_\n[{"path":"message.id","from":"msg_vrtx","to":"msg_"}]',
+        responseSSEReplaceRulesHint:
+          '流式响应中仅处理 data: 后面是 JSON 的行；规则格式同响应 Body 替换规则。',
         oauthAccountHeadersTitle: '账号自定义 Header',
         oauthAccountHeadersDescription:
           '按平台、账号类型、账号 ID 或账号名称筛选 OAuth/Setup Token 与 Anthropic API Key 上游账号，并在转发到上游前强制设置额外 Header。',
@@ -5956,7 +5976,7 @@ export default {
         oauthHeaderRuleHeaderValue: 'Header 值',
         oauthHeaderRuleHeaderValuePlaceholder: '留空表示删除该 Header',
         oauthHeaderRuleHeadersHint:
-          '空值会删除命中的同名 Header。受保护 Header 不允许配置：Authorization、Cookie、Host、Content-Length、x-api-key、代理/升级相关 Header 等。',
+          'Authorization 和 x-api-key 可配置，并会覆盖系统注入的上游认证 Header。空值会删除命中的同名 Header。受保护 Header 仍不允许配置：Cookie、Host、Content-Length、代理/升级相关 Header 等。',
         oauthHeaderRuleOrderHint:
           '规则按从上到下执行，后面的规则会覆盖前面规则设置的同名 Header；最终会覆盖请求中的同名 Header。Claude Console API Key 需在账号类型中显式选择。',
         oauthHeaderRuleInvalidAccountIDs:

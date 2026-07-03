@@ -579,6 +579,10 @@ export interface SystemSettings {
   openai_codex_user_agent: string;
   openai_allow_claude_code_codex_plugin: boolean;
   oauth_account_header_rules: string;
+  response_body_delete_fields: string;
+  response_sse_delete_fields: string;
+  response_body_replace_rules: string;
+  response_sse_replace_rules: string;
   web_search_emulation_enabled?: boolean;
 
   // Payment configuration
@@ -820,6 +824,10 @@ export interface UpdateSettingsRequest {
   openai_codex_user_agent?: string;
   openai_allow_claude_code_codex_plugin?: boolean;
   oauth_account_header_rules?: string;
+  response_body_delete_fields?: string;
+  response_sse_delete_fields?: string;
+  response_body_replace_rules?: string;
+  response_sse_replace_rules?: string;
   // Payment configuration
   payment_enabled?: boolean;
   risk_control_enabled?: boolean;

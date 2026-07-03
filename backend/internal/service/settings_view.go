@@ -201,6 +201,10 @@ type SystemSettings struct {
 	OpenAICodexUserAgent                             string // OpenAI Codex 上游完整 User-Agent；空值使用内置默认
 	OpenAIAllowClaudeCodeCodexPlugin                 bool   // 全局开关：是否额外放行 Claude Code 的 Codex 插件（默认 false）
 	OAuthAccountHeaderRules                          string // OAuth/SetupToken 上游转发自定义 Header 规则 JSON
+	ResponseBodyDeleteFields                         string // 非流式 JSON 响应体转发给客户端前删除的字段路径
+	ResponseSSEDeleteFields                          string // 流式 SSE data JSON 转发给客户端前删除的字段路径
+	ResponseBodyReplaceRules                         string // 非流式 JSON 响应体转发给客户端前执行的字段替换规则
+	ResponseSSEReplaceRules                          string // 流式 SSE data JSON 转发给客户端前执行的字段替换规则
 
 	// Web Search Emulation
 	WebSearchEmulationEnabled bool // 是否启用 web search 模拟

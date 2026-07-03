@@ -14,12 +14,27 @@ func TestOAuthAccountHeaderRulesValidateRejectsProtectedHeaders(t *testing.T) {
 		{
 			"enabled": true,
 			"headers": {
-				"Authorization": "Bearer nope"
+				"Host": "api.example.com"
 			}
 		}
 	]`)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "protected")
+}
+
+func TestOAuthAccountHeaderRulesValidateAllowsAuthHeaders(t *testing.T) {
+	err := ValidateOAuthAccountHeaderRulesConfig(`[
+		{
+			"enabled": true,
+			"platforms": ["anthropic"],
+			"account_types": ["apikey"],
+			"headers": {
+				"authorization": "Bearer upstream-token",
+				"x-api-key": ""
+			}
+		}
+	]`)
+	require.NoError(t, err)
 }
 
 func TestApplyOAuthAccountHeaderRulesToHeaderMatchesAndOverrides(t *testing.T) {
@@ -162,6 +177,40 @@ func TestApplyOAuthAccountHeaderRulesToHeaderSkipsAnthropicAPIKeyWithoutExplicit
 	)
 
 	require.Equal(t, "client", headers.Get("User-Agent"))
+}
+
+func TestApplyOAuthAccountHeaderRulesToHeaderCanOverrideAuthHeaders(t *testing.T) {
+	raw := `[
+		{
+			"enabled": true,
+			"platforms": ["anthropic"],
+			"account_types": ["apikey"],
+			"headers": {
+				"authorization": "Bearer copilot-token",
+				"x-api-key": ""
+			}
+		}
+	]`
+
+	storeOAuthAccountHeaderRulesCacheForTest(t, raw)
+
+	headers := http.Header{}
+	setHeaderRaw(headers, "x-api-key", "default-upstream-key")
+
+	applyOAuthAccountHeaderRulesToHeader(
+		context.Background(),
+		&SettingService{},
+		&Account{
+			ID:       46,
+			Name:     "copilot-max",
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeAPIKey,
+		},
+		headers,
+	)
+
+	require.Equal(t, "Bearer copilot-token", getHeaderRaw(headers, "authorization"))
+	require.Empty(t, getHeaderRaw(headers, "x-api-key"))
 }
 
 func storeOAuthAccountHeaderRulesCacheForTest(t *testing.T, raw string) {
