@@ -3630,6 +3630,11 @@ export default {
         apiKeyPassthrough: '自动透传（仅替换认证）',
         apiKeyPassthroughDesc:
           '仅对 Anthropic API Key 生效。开启后，messages/count_tokens 请求将透传上游并仅替换认证，保留计费/并发/审计及必要安全过滤；关闭即可回滚到现有兼容链路。',
+        usageNormalize: '用量规整',
+        usageNormalizeDesc:
+          '仅在"自动透传"开启时生效。开启后，input 固定为 1，output 与缓存读取(cache_read)保持上游原值，缓存写入(cache_write)按 (input+cache_read+cache_write)×比例 重算并四舍五入，同时改写客户端响应体。',
+        usageNormalizeRatio: '规整比例',
+        usageNormalizeRatioDesc: 'cache_write 的重算比例，范围 0.01～1，默认 0.3（即 30%）。',
         webSearchEmulation: 'Web Search 模拟',
         webSearchEmulationDesc:
           '为该 API Key 账号启用 web search 模拟。客户端发送纯 web_search 请求时，由网关调用第三方搜索 API 并构造响应返回。默认跟随渠道配置。',
@@ -5913,19 +5918,19 @@ export default {
         openaiAllowClaudeCodeCodexPlugin: '允许在 Claude Code 中使用 Codex 插件',
         openaiAllowClaudeCodeCodexPluginDesc:
           '全局开关，仅对已开启「仅允许 Codex 官方客户端」的 OpenAI OAuth 账号生效。开启后，所有此类账号都额外放行通过 Claude Code 的 Codex 插件发起的请求（精确匹配 originator=Claude Code），无需逐账号配置；上游请求仍保持透传。',
-        oauthAccountHeadersTitle: 'OAuth 账号自定义 Header',
+        oauthAccountHeadersTitle: '账号自定义 Header',
         oauthAccountHeadersDescription:
-          '按平台、账号类型、账号 ID 或账号名称筛选 OAuth/Setup Token 上游账号，并在转发到上游前设置额外 Header。',
+          '按平台、账号类型、账号 ID 或账号名称筛选 OAuth/Setup Token 与 Anthropic API Key 上游账号，并在转发到上游前强制设置额外 Header。',
         oauthHeaderRuleAddRule: '添加规则',
-        oauthHeaderRuleNoRules: '暂未配置 Header 规则。未配置时不会改写任何 OAuth 上游请求头。',
+        oauthHeaderRuleNoRules: '暂未配置 Header 规则。未配置时不会改写任何受支持账号的上游请求头。',
         oauthHeaderRuleTitle: 'Header 规则 {index}',
         oauthHeaderRuleHide: '隐藏规则详情',
         oauthHeaderRuleShow: '展开规则详情',
-        oauthHeaderRuleAllOAuthAccounts: '全部 OAuth 账号',
+        oauthHeaderRuleAllOAuthAccounts: '全部 OAuth/Setup Token 账号',
         oauthHeaderRulePlatforms: '平台筛选',
         oauthHeaderRulePlatformsHint: '不选择平台表示匹配所有平台。',
         oauthHeaderRuleAccountTypes: '账号类型',
-        oauthHeaderRuleAccountTypesHint: '不选择类型表示匹配 OAuth 与 Setup Token。',
+        oauthHeaderRuleAccountTypesHint: '不选择类型表示匹配 OAuth 与 Setup Token；Claude Console API Key 需显式勾选。',
         oauthHeaderRuleAccountIDs: '账号 ID',
         oauthHeaderRuleAccountIDsPlaceholder: '例如：12, 34, 56',
         oauthHeaderRuleAccountIDsHint: '可用逗号、空格或换行分隔；留空表示不限账号 ID。',
@@ -5936,6 +5941,16 @@ export default {
         oauthHeaderRuleNameRegexHint: '可选；会在保存前校验正则表达式。',
         oauthHeaderRuleHeaders: 'Header 设置',
         oauthHeaderRuleAddHeader: '添加 Header',
+        oauthHeaderRuleBulkImport: '批量导入',
+        oauthHeaderRuleBulkImportPlaceholder:
+          'User-Agent: copilot/1.0.68 (client/github/cli darwin v24.16.0)\nAccept-Encoding: zstd,gzip,deflate,br\nContent-Type: application/json',
+        oauthHeaderRuleBulkImportHint:
+          '每行一个 Header，格式为 Name: value；值里的冒号会被保留。受保护 Header 仍会在保存时校验。',
+        oauthHeaderRuleBulkImportApply: '解析导入',
+        oauthHeaderRuleBulkImportInvalidLine:
+          'Header 批量导入第 {line} 行格式无效，请使用 Name: value。',
+        oauthHeaderRuleBulkImportEmpty: '未解析到有效 Header。',
+        oauthHeaderRuleBulkImportSuccess: '已导入 {count} 个 Header。',
         oauthHeaderRuleHeaderName: 'Header 名称',
         oauthHeaderRuleHeaderNamePlaceholder: 'X-Custom-Header',
         oauthHeaderRuleHeaderValue: 'Header 值',
@@ -5943,7 +5958,7 @@ export default {
         oauthHeaderRuleHeadersHint:
           '空值会删除命中的同名 Header。受保护 Header 不允许配置：Authorization、Cookie、Host、Content-Length、x-api-key、代理/升级相关 Header 等。',
         oauthHeaderRuleOrderHint:
-          '规则按从上到下执行，后面的规则会覆盖前面规则设置的同名 Header；仅作用于 OAuth/Setup Token 账号。',
+          '规则按从上到下执行，后面的规则会覆盖前面规则设置的同名 Header；最终会覆盖请求中的同名 Header。Claude Console API Key 需在账号类型中显式选择。',
         oauthHeaderRuleInvalidAccountIDs:
           'Header 规则 {index} 的账号 ID 格式无效：{token}',
         oauthHeaderRuleInvalidRegex:

@@ -20,7 +20,7 @@ export interface DefaultSubscriptionSetting {
 export type PlatformType = "anthropic" | "openai" | "gemini" | "antigravity"
 export type QuotaWindowType = "daily" | "weekly" | "monthly"
 
-export type OAuthAccountHeaderRuleAccountType = "oauth" | "setup-token"
+export type OAuthAccountHeaderRuleAccountType = "oauth" | "setup-token" | "apikey"
 
 export interface OAuthAccountHeaderRule {
   id?: string

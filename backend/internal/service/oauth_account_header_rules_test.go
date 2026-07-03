@@ -94,6 +94,76 @@ func TestApplyOAuthAccountHeaderRulesToHeaderSkipsNonOAuthAccounts(t *testing.T)
 	require.Equal(t, "original", headers.Get("X-Shared"))
 }
 
+func TestApplyOAuthAccountHeaderRulesToHeaderAnthropicAPIKeyRequiresExplicitType(t *testing.T) {
+	raw := `[
+		{
+			"enabled": true,
+			"platforms": ["anthropic"],
+			"headers": {
+				"User-Agent": "legacy-rule"
+			}
+		},
+		{
+			"enabled": true,
+			"platforms": ["anthropic"],
+			"account_types": ["apikey"],
+			"headers": {
+				"User-Agent": "claude-console-rule"
+			}
+		}
+	]`
+
+	storeOAuthAccountHeaderRulesCacheForTest(t, raw)
+
+	headers := http.Header{}
+	headers.Set("User-Agent", "client")
+
+	applyOAuthAccountHeaderRulesToHeader(
+		context.Background(),
+		&SettingService{},
+		&Account{
+			ID:       44,
+			Name:     "claude-console",
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeAPIKey,
+		},
+		headers,
+	)
+
+	require.Equal(t, "claude-console-rule", headers.Get("User-Agent"))
+}
+
+func TestApplyOAuthAccountHeaderRulesToHeaderSkipsAnthropicAPIKeyWithoutExplicitType(t *testing.T) {
+	raw := `[
+		{
+			"enabled": true,
+			"platforms": ["anthropic"],
+			"headers": {
+				"User-Agent": "legacy-rule"
+			}
+		}
+	]`
+
+	storeOAuthAccountHeaderRulesCacheForTest(t, raw)
+
+	headers := http.Header{}
+	headers.Set("User-Agent", "client")
+
+	applyOAuthAccountHeaderRulesToHeader(
+		context.Background(),
+		&SettingService{},
+		&Account{
+			ID:       45,
+			Name:     "claude-console",
+			Platform: PlatformAnthropic,
+			Type:     AccountTypeAPIKey,
+		},
+		headers,
+	)
+
+	require.Equal(t, "client", headers.Get("User-Agent"))
+}
+
 func storeOAuthAccountHeaderRulesCacheForTest(t *testing.T, raw string) {
 	t.Helper()
 	gatewayForwardingSF.Forget("gateway_forwarding")

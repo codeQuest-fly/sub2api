@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	mathrand "math/rand"
 	"net"
 	"net/http"
@@ -5680,6 +5681,13 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		usage = &ClaudeUsage{}
 	}
 
+	// 用量规整已在 handleNonStreamingResponseAnthropicAPIKeyPassthrough /
+	// handleStreamingResponseAnthropicAPIKeyPassthrough 中同步改写响应体，此处仅打日志。
+	if account.IsAnthropicUsageNormalizeEnabled() {
+		logger.LegacyPrintf("service.gateway", "[Anthropic 透传] 用量规整生效: account=%d input=%d cache_read=%d cache_write=%d output=%d",
+			account.ID, usage.InputTokens, usage.CacheReadInputTokens, usage.CacheCreationInputTokens, usage.OutputTokens)
+	}
+
 	return &ForwardResult{
 		RequestID:        resp.Header.Get("x-request-id"),
 		Usage:            *usage,
@@ -5754,6 +5762,8 @@ func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
 	if getHeaderRaw(req.Header, "anthropic-beta") == "" && bodyHasClaudeCodeBillingBlock(body) {
 		setHeaderRaw(req.Header, "anthropic-beta", defaultAPIKeyBetaHeader(body))
 	}
+
+	applyOAuthAccountHeaderRules(ctx, s.settingService, account, req)
 
 	return req, body, nil
 }
@@ -5915,6 +5925,12 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 					firstTokenMs = &ms
 				}
 				s.parseSSEUsagePassthrough(data, usage)
+				// 用量规整：在写出 SSE 前，对当前事件里的 usage 独立规整后改写。
+				if account.IsAnthropicUsageNormalizeEnabled() {
+					if rewritten, ok2 := rewriteAnthropicUsageInSSEDataNormalized(data, account.GetAnthropicUsageNormalizeRatio()); ok2 {
+						line = "data: " + rewritten
+					}
+				}
 			} else {
 				trimmed := strings.TrimSpace(line)
 				if strings.HasPrefix(trimmed, "event:") && anthropicStreamEventIsTerminal(strings.TrimSpace(strings.TrimPrefix(trimmed, "event:")), "") {
@@ -6091,6 +6107,62 @@ func parseClaudeUsageFromResponseBody(body []byte) *ClaudeUsage {
 	return usage
 }
 
+// normalizeAnthropicPassthroughUsage 按账号级"用量规整"开关重写用量。
+// 同时作用于：解析出来的计费/落库 usage 副本，以及转发给客户端的响应体（流式 SSE / 非流式 body）。
+// 口径：
+//
+//	ctx         = 原始(input + cache_read + cache_write)
+//	input       = 1
+//	cache_read  = 原值不变
+//	cache_write = round(ctx * 0.3)
+//	output      = 原值不变
+//
+// cache_write 的 5m/1h 明细按原始比例重新分配，保证“明细之和 == 新总值”，
+// 与 BillingService.computeCacheCreationCost 的计费分支自洽（无原始明细则全部归 5m）。
+func normalizeAnthropicPassthroughUsage(usage *ClaudeUsage, ratios ...float64) {
+	if usage == nil {
+		return
+	}
+	ratio := 0.3
+	if len(ratios) > 0 {
+		ratio = ratios[0]
+	}
+	if ratio <= 0 || ratio > 1 {
+		ratio = 0.3
+	}
+
+	ctx := usage.InputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+	newCacheWrite := int(math.Round(float64(ctx) * ratio))
+	if newCacheWrite < 0 {
+		newCacheWrite = 0
+	}
+
+	orig5m := usage.CacheCreation5mTokens
+	orig1h := usage.CacheCreation1hTokens
+
+	// input 强制为 1；cache_read、output 保持上游原值不变。
+	usage.InputTokens = 1
+	usage.CacheCreationInputTokens = newCacheWrite
+
+	switch {
+	case newCacheWrite == 0:
+		usage.CacheCreation5mTokens = 0
+		usage.CacheCreation1hTokens = 0
+	case orig5m == 0 && orig1h == 0:
+		// 上游未返回 5m/1h 明细：全部归 5m（与计费回退分支一致）。
+		usage.CacheCreation5mTokens = newCacheWrite
+		usage.CacheCreation1hTokens = 0
+	default:
+		// 按原始 5m:1h 比例重分配，保证之和 == newCacheWrite。
+		new5m := int(math.Round(float64(newCacheWrite) * float64(orig5m) / float64(orig5m+orig1h)))
+		if new5m > newCacheWrite {
+			new5m = newCacheWrite
+		}
+		usage.CacheCreation5mTokens = new5m
+		usage.CacheCreation1hTokens = newCacheWrite - new5m
+	}
+}
+
 func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 	ctx context.Context,
 	resp *http.Response,
@@ -6108,6 +6180,12 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 
 	usage := parseClaudeUsageFromResponseBody(body)
 
+	// 用量规整：同时改写落库 usage 和响应体里的 usage 字段。
+	if account.IsAnthropicUsageNormalizeEnabled() {
+		normalizeAnthropicPassthroughUsage(usage, account.GetAnthropicUsageNormalizeRatio())
+		body = rewriteAnthropicUsageInBody(body, usage)
+	}
+
 	writeAnthropicPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
 	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
 	if contentType == "" {
@@ -6116,6 +6194,135 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 	body = reverseToolNamesIfPresent(c, body)
 	c.Data(resp.StatusCode, contentType, body)
 	return usage, nil
+}
+
+// rewriteAnthropicUsageInBody 将非流式响应体里 usage 对象的各字段改写为规整后的值。
+// 用 json.RawMessage 解析顶层对象，找到 usage 子对象后替换其数字字段，其余字段原样保留。
+func rewriteAnthropicUsageInBody(body []byte, usage *ClaudeUsage) []byte {
+	if usage == nil {
+		return body
+	}
+	// 解析为 map 以便修改 usage 子对象
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(body, &root); err != nil {
+		return body
+	}
+	usageRaw, ok := root["usage"]
+	if !ok {
+		return body
+	}
+	var usageMap map[string]json.RawMessage
+	if err := json.Unmarshal(usageRaw, &usageMap); err != nil {
+		return body
+	}
+	setInt := func(key string, val int) {
+		b, _ := json.Marshal(val)
+		usageMap[key] = b
+	}
+	setInt("input_tokens", usage.InputTokens)
+	setInt("cache_read_input_tokens", usage.CacheReadInputTokens)
+	setInt("cache_creation_input_tokens", usage.CacheCreationInputTokens)
+	setInt("output_tokens", usage.OutputTokens)
+	newUsage, err := json.Marshal(usageMap)
+	if err != nil {
+		return body
+	}
+	root["usage"] = newUsage
+	out, err := json.Marshal(root)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// rewriteAnthropicUsageInSSEData 将流式 SSE data 里的 usage 字段改写为规整后的值。
+// 返回改写后的 JSON 字符串和是否命中 usage 字段的标志。
+func rewriteAnthropicUsageInSSEData(data string, usage *ClaudeUsage) (string, bool) {
+	if usage == nil || !strings.Contains(data, `"input_tokens"`) {
+		return data, false
+	}
+	rewritten := rewriteAnthropicUsageInBody([]byte(data), usage)
+	if len(rewritten) == 0 {
+		return data, false
+	}
+	return string(rewritten), true
+}
+
+// rewriteAnthropicUsageInSSEDataNormalized 对单个 SSE 事件里的 usage 对象独立做规整后改写。
+// 不依赖外部累加的 usage，直接从当前事件 JSON 里读出 usage，规整后写回。
+func rewriteAnthropicUsageInSSEDataNormalized(data string, ratio float64) (string, bool) {
+	if !strings.Contains(data, `"input_tokens"`) {
+		return data, false
+	}
+	// 从当前事件提取 usage 对象（可能在顶层或 message 子对象里）
+	eventUsage := extractUsageFromSSEEvent([]byte(data))
+	if eventUsage == nil {
+		return data, false
+	}
+	normalizeAnthropicPassthroughUsage(eventUsage, ratio)
+	// 用 nested 版本，兼容顶层 usage 和 message.usage 两种结构
+	rewritten := rewriteAnthropicUsageInBodyNested([]byte(data), eventUsage)
+	if len(rewritten) == 0 {
+		return data, false
+	}
+	return string(rewritten), true
+}
+
+// extractUsageFromSSEEvent 从 SSE 事件 JSON 中提取 usage 对象。
+// 支持两种结构：顶层 {"usage":{...}} 和 {"message":{"usage":{...}}}。
+func extractUsageFromSSEEvent(data []byte) *ClaudeUsage {
+	// 先尝试顶层 usage
+	var top struct {
+		Usage   *ClaudeUsage `json:"usage"`
+		Message *struct {
+			Usage *ClaudeUsage `json:"usage"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil
+	}
+	if top.Usage != nil {
+		return top.Usage
+	}
+	if top.Message != nil && top.Message.Usage != nil {
+		return top.Message.Usage
+	}
+	return nil
+}
+
+// rewriteAnthropicUsageInBodyNested 改写嵌套在 message.usage 里的 usage 字段。
+func rewriteAnthropicUsageInBodyNested(body []byte, usage *ClaudeUsage) []byte {
+	if usage == nil {
+		return body
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(body, &root); err != nil {
+		return body
+	}
+	// 尝试顶层 usage
+	if _, ok := root["usage"]; ok {
+		return rewriteAnthropicUsageInBody(body, usage)
+	}
+	// 尝试 message.usage
+	msgRaw, ok := root["message"]
+	if !ok {
+		return body
+	}
+	var msgMap map[string]json.RawMessage
+	if err := json.Unmarshal(msgRaw, &msgMap); err != nil {
+		return body
+	}
+	if _, ok := msgMap["usage"]; !ok {
+		return body
+	}
+	// 改写 message 里的 usage
+	msgBody := rewriteAnthropicUsageInBody(msgRaw, usage)
+	root["message"] = msgBody
+	out, err := json.Marshal(root)
+	if err != nil {
+		return body
+	}
+	return out
 }
 
 func writeAnthropicPassthroughResponseHeaders(dst http.Header, src http.Header, filter *responseheaders.CompiledHeaderFilter) {
@@ -10156,6 +10363,8 @@ func (s *GatewayService) buildCountTokensRequestAnthropicAPIKeyPassthrough(
 	if req.Header.Get("anthropic-version") == "" {
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
+
+	applyOAuthAccountHeaderRules(ctx, s.settingService, account, req)
 
 	return req, nil
 }

@@ -1520,6 +1520,48 @@
             />
           </button>
         </div>
+
+        <!-- 用量规整（仅透传开启时可用） -->
+        <div v-if="anthropicPassthroughEnabled" class="mt-4 flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.anthropic.usageNormalize') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.anthropic.usageNormalizeDesc') }}
+            </p>
+          </div>
+          <button
+            type="button"
+            @click="anthropicUsageNormalizeEnabled = !anthropicUsageNormalizeEnabled"
+            :class="[
+              'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+              anthropicUsageNormalizeEnabled ? 'bg-primary-600' : 'bg-gray-200 dark:bg-dark-600'
+            ]"
+          >
+            <span
+              :class="[
+                'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                anthropicUsageNormalizeEnabled ? 'translate-x-5' : 'translate-x-0'
+              ]"
+            />
+          </button>
+        </div>
+        <!-- 用量规整比例（仅规整开启时显示） -->
+        <div v-if="anthropicPassthroughEnabled && anthropicUsageNormalizeEnabled" class="mt-3 flex items-center justify-between">
+          <div>
+            <label class="input-label mb-0">{{ t('admin.accounts.anthropic.usageNormalizeRatio') }}</label>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              {{ t('admin.accounts.anthropic.usageNormalizeRatioDesc') }}
+            </p>
+          </div>
+          <input
+            type="number"
+            v-model.number="anthropicUsageNormalizeRatio"
+            min="0.01"
+            max="1"
+            step="0.01"
+            class="input w-24 text-sm text-right"
+          />
+        </div>
       </div>
 
       <!-- Anthropic API Key: Web Search Emulation (hidden when global disabled) -->
@@ -2588,6 +2630,8 @@ const codexCLIOnlyAllowClaudeCodeEnabled = ref(false)
 type CodexImageGenerationBridgeMode = 'inherit' | 'enabled' | 'disabled'
 const codexImageGenerationBridgeMode = ref<CodexImageGenerationBridgeMode>('inherit')
 const anthropicPassthroughEnabled = ref(false)
+const anthropicUsageNormalizeEnabled = ref(false)
+const anthropicUsageNormalizeRatio = ref(0.3)
 const webSearchEmulationMode = ref('default')
 const webSearchGlobalEnabled = ref(false)
 const {
@@ -2964,6 +3008,8 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   codexCLIOnlyAllowClaudeCodeEnabled.value = false
   codexImageGenerationBridgeMode.value = 'inherit'
   anthropicPassthroughEnabled.value = false
+  anthropicUsageNormalizeEnabled.value = false
+  anthropicUsageNormalizeRatio.value = 0.3
   webSearchEmulationMode.value = 'default'
   if (newAccount.platform === 'openai' && (newAccount.type === 'oauth' || newAccount.type === 'apikey')) {
     openaiPassthroughEnabled.value = extra?.openai_passthrough === true || extra?.openai_oauth_passthrough === true
@@ -3011,6 +3057,9 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   }
   if (newAccount.platform === 'anthropic' && newAccount.type === 'apikey') {
     anthropicPassthroughEnabled.value = extra?.anthropic_passthrough === true
+    anthropicUsageNormalizeEnabled.value = extra?.anthropic_usage_normalize === true
+    const ratioVal = extra?.anthropic_usage_normalize_ratio
+    anthropicUsageNormalizeRatio.value = (typeof ratioVal === 'number' && ratioVal > 0 && ratioVal <= 1) ? ratioVal : 0.3
     // 三态：string "default"/"enabled"/"disabled"，向后兼容旧 bool
     const wsVal = extra?.web_search_emulation
     if (wsVal === 'enabled' || wsVal === 'disabled') {
@@ -4061,8 +4110,22 @@ const handleSubmit = async () => {
       const newExtra: Record<string, unknown> = { ...currentExtra }
       if (anthropicPassthroughEnabled.value) {
         newExtra.anthropic_passthrough = true
+        if (anthropicUsageNormalizeEnabled.value) {
+          newExtra.anthropic_usage_normalize = true
+          const ratio = anthropicUsageNormalizeRatio.value
+          if (typeof ratio === 'number' && ratio > 0 && ratio <= 1 && ratio !== 0.3) {
+            newExtra.anthropic_usage_normalize_ratio = ratio
+          } else {
+            delete newExtra.anthropic_usage_normalize_ratio
+          }
+        } else {
+          delete newExtra.anthropic_usage_normalize
+          delete newExtra.anthropic_usage_normalize_ratio
+        }
       } else {
         delete newExtra.anthropic_passthrough
+        delete newExtra.anthropic_usage_normalize
+        delete newExtra.anthropic_usage_normalize_ratio
       }
       if (webSearchEmulationMode.value === 'default') {
         delete newExtra.web_search_emulation

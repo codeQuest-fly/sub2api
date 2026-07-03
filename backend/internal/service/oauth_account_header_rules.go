@@ -122,7 +122,7 @@ func applyOAuthAccountHeaderRules(ctx context.Context, settingService *SettingSe
 }
 
 func applyOAuthAccountHeaderRulesToHeader(ctx context.Context, settingService *SettingService, account *Account, headers http.Header) {
-	if settingService == nil || account == nil || headers == nil || !account.IsOAuth() {
+	if settingService == nil || account == nil || headers == nil || !supportsOAuthAccountHeaderRules(account) {
 		return
 	}
 	rules, err := ParseOAuthAccountHeaderRulesConfig(settingService.GetOAuthAccountHeaderRules(ctx))
@@ -150,6 +150,9 @@ func applyOAuthAccountHeaderRulesToHeader(ctx context.Context, settingService *S
 
 func oauthAccountHeaderRuleMatches(rule OAuthAccountHeaderRule, account *Account) bool {
 	if account == nil {
+		return false
+	}
+	if account.Type == AccountTypeAPIKey && len(rule.AccountTypes) == 0 {
 		return false
 	}
 	if !matchesStringFilter(rule.Platforms, account.Platform) {
@@ -182,6 +185,16 @@ func oauthAccountHeaderRuleMatches(rule OAuthAccountHeaderRule, account *Account
 		}
 	}
 	return true
+}
+
+func supportsOAuthAccountHeaderRules(account *Account) bool {
+	if account == nil {
+		return false
+	}
+	if account.IsOAuth() {
+		return true
+	}
+	return account.Platform == PlatformAnthropic && account.Type == AccountTypeAPIKey
 }
 
 func matchesStringFilter(allowed []string, value string) bool {

@@ -1481,6 +1481,48 @@ func (a *Account) IsAnthropicAPIKeyPassthroughEnabled() bool {
 	return ok && enabled
 }
 
+// IsAnthropicUsageNormalizeEnabled 返回 Anthropic API Key 透传账号是否启用"用量规整"。
+// 字段：accounts.extra.anthropic_usage_normalize。
+// 启用后，同时改写回给客户端的响应体和记录/计费用的 usage：
+// input 一律=1、cache_read 保持上游原值、cache_write=round(ctx*ratio)、output 不变。
+// 字段缺失或类型不正确时，按 false（关闭）处理；仅在透传场景下有意义。
+func (a *Account) IsAnthropicUsageNormalizeEnabled() bool {
+	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey || a.Extra == nil {
+		return false
+	}
+	enabled, ok := a.Extra["anthropic_usage_normalize"].(bool)
+	return ok && enabled
+}
+
+// GetAnthropicUsageNormalizeRatio 返回用量规整的 cache_write 比例系数。
+// 字段：accounts.extra.anthropic_usage_normalize_ratio，范围 (0, 1]，默认 0.3。
+// 字段缺失、类型不正确或超出范围时返回默认值 0.3。
+func (a *Account) GetAnthropicUsageNormalizeRatio() float64 {
+	const defaultRatio = 0.3
+	if a == nil || a.Extra == nil {
+		return defaultRatio
+	}
+	raw, ok := a.Extra["anthropic_usage_normalize_ratio"]
+	if !ok {
+		return defaultRatio
+	}
+	var ratio float64
+	switch v := raw.(type) {
+	case float64:
+		ratio = v
+	case int:
+		ratio = float64(v)
+	case int64:
+		ratio = float64(v)
+	default:
+		return defaultRatio
+	}
+	if ratio <= 0 || ratio > 1 {
+		return defaultRatio
+	}
+	return ratio
+}
+
 // WebSearch 模拟三态常量
 const (
 	WebSearchModeDefault  = "default"  // 跟随渠道配置

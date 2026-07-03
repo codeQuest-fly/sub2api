@@ -4581,18 +4581,77 @@
                               )
                             }}
                           </label>
-                          <button
-                            type="button"
-                            class="btn btn-secondary btn-sm"
-                            @click="addOAuthAccountHeaderRow(rule)"
-                          >
-                            <Icon name="plus" size="xs" />
-                            {{
+                          <div class="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm"
+                              @click="toggleOAuthAccountHeaderBulkImport(rule)"
+                            >
+                              <Icon name="upload" size="xs" />
+                              {{
+                                t(
+                                  "admin.settings.gatewayForwarding.oauthHeaderRuleBulkImport",
+                                )
+                              }}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm"
+                              @click="addOAuthAccountHeaderRow(rule)"
+                            >
+                              <Icon name="plus" size="xs" />
+                              {{
+                                t(
+                                  "admin.settings.gatewayForwarding.oauthHeaderRuleAddHeader",
+                                )
+                              }}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div
+                          v-if="rule.bulkImportOpen"
+                          class="mb-3 rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-dark-700 dark:bg-dark-800"
+                        >
+                          <textarea
+                            v-model="rule.bulkImportInput"
+                            rows="8"
+                            class="input w-full resize-y font-mono text-xs leading-5"
+                            :placeholder="
                               t(
-                                "admin.settings.gatewayForwarding.oauthHeaderRuleAddHeader",
+                                'admin.settings.gatewayForwarding.oauthHeaderRuleBulkImportPlaceholder',
                               )
-                            }}
-                          </button>
+                            "
+                          ></textarea>
+                          <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+                            <p class="text-xs text-gray-500 dark:text-gray-400">
+                              {{
+                                t(
+                                  "admin.settings.gatewayForwarding.oauthHeaderRuleBulkImportHint",
+                                )
+                              }}
+                            </p>
+                            <div class="flex gap-2">
+                              <button
+                                type="button"
+                                class="btn btn-secondary btn-sm"
+                                @click="rule.bulkImportOpen = false"
+                              >
+                                {{ t("common.cancel") }}
+                              </button>
+                              <button
+                                type="button"
+                                class="btn btn-primary btn-sm"
+                                @click="applyOAuthAccountHeaderBulkImport(rule)"
+                              >
+                                {{
+                                  t(
+                                    "admin.settings.gatewayForwarding.oauthHeaderRuleBulkImportApply",
+                                  )
+                                }}
+                              </button>
+                            </div>
+                          </div>
                         </div>
 
                         <div class="space-y-2">
@@ -8213,6 +8272,8 @@ interface OAuthAccountHeaderRuleFormItem {
   id: string;
   enabled: boolean;
   expanded: boolean;
+  bulkImportOpen: boolean;
+  bulkImportInput: string;
   platforms: string[];
   accountTypes: string[];
   accountIDsInput: string;
@@ -8271,6 +8332,8 @@ function createOAuthAccountHeaderRule(
     id: overrides.id || nextOAuthAccountHeaderRuleID(),
     enabled: overrides.enabled ?? true,
     expanded: overrides.expanded ?? true,
+    bulkImportOpen: overrides.bulkImportOpen ?? false,
+    bulkImportInput: overrides.bulkImportInput || "",
     platforms: [...(overrides.platforms || [])],
     accountTypes: [...(overrides.accountTypes || [])],
     accountIDsInput: overrides.accountIDsInput || "",
@@ -8372,6 +8435,10 @@ const oauthAccountHeaderAccountTypeOptions = computed(() => [
     value: "setup-token",
     label: localText("Setup Token", "Setup Token"),
   },
+  {
+    value: "apikey",
+    label: localText("Claude Console", "Claude Console"),
+  },
 ]);
 
 function getOAuthAccountHeaderPlatformLabel(value: string): string {
@@ -8444,6 +8511,94 @@ function removeOAuthAccountHeaderRow(
   if (rule.headers.length === 0) {
     rule.headers.push(createOAuthAccountHeaderRow());
   }
+}
+
+function toggleOAuthAccountHeaderBulkImport(
+  rule: OAuthAccountHeaderRuleFormItem,
+): void {
+  rule.bulkImportOpen = !rule.bulkImportOpen;
+}
+
+function stripOAuthAccountHeaderBulkLineWrapper(line: string): string {
+  let value = line.trim();
+  const headerFlagMatch = value.match(/^(?:-H|--header)\s+(.+)$/i);
+  if (headerFlagMatch) {
+    value = headerFlagMatch[1].trim();
+  }
+  if (value.length >= 2) {
+    const first = value[0];
+    const last = value[value.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      value = value.slice(1, -1).trim();
+    }
+  }
+  return value;
+}
+
+function parseOAuthAccountHeaderBulkInput(raw: string): {
+  headers: OAuthAccountHeaderRuleHeaderRow[];
+  invalidLine: number;
+} {
+  const headers: OAuthAccountHeaderRuleHeaderRow[] = [];
+  const lines = raw.split(/\r?\n/);
+  for (const [lineIndex, rawLine] of lines.entries()) {
+    const line = stripOAuthAccountHeaderBulkLineWrapper(rawLine);
+    if (!line) {
+      continue;
+    }
+    const colonIndex = line.indexOf(":");
+    if (colonIndex <= 0) {
+      return { headers: [], invalidLine: lineIndex + 1 };
+    }
+    const name = line.slice(0, colonIndex).trim();
+    const value = line.slice(colonIndex + 1).trim();
+    if (!name) {
+      return { headers: [], invalidLine: lineIndex + 1 };
+    }
+    headers.push(createOAuthAccountHeaderRow(name, value));
+  }
+  return { headers, invalidLine: 0 };
+}
+
+function isBlankOAuthAccountHeaderRow(
+  header: OAuthAccountHeaderRuleHeaderRow,
+): boolean {
+  return !header.name.trim() && !header.value.trim();
+}
+
+function applyOAuthAccountHeaderBulkImport(
+  rule: OAuthAccountHeaderRuleFormItem,
+): void {
+  const result = parseOAuthAccountHeaderBulkInput(rule.bulkImportInput);
+  if (result.invalidLine > 0) {
+    appStore.showError(
+      t("admin.settings.gatewayForwarding.oauthHeaderRuleBulkImportInvalidLine", {
+        line: result.invalidLine,
+      }),
+    );
+    return;
+  }
+  if (result.headers.length === 0) {
+    appStore.showError(
+      t("admin.settings.gatewayForwarding.oauthHeaderRuleBulkImportEmpty"),
+    );
+    return;
+  }
+  if (
+    rule.headers.length === 1 &&
+    isBlankOAuthAccountHeaderRow(rule.headers[0])
+  ) {
+    rule.headers = result.headers;
+  } else {
+    rule.headers.push(...result.headers);
+  }
+  rule.bulkImportInput = "";
+  rule.bulkImportOpen = false;
+  appStore.showSuccess(
+    t("admin.settings.gatewayForwarding.oauthHeaderRuleBulkImportSuccess", {
+      count: result.headers.length,
+    }),
+  );
 }
 
 function parseOAuthAccountHeaderRuleAccountIDsInput(raw: string): {

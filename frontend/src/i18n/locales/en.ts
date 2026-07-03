@@ -3487,6 +3487,11 @@ export default {
         apiKeyPassthrough: 'Auto passthrough (auth only)',
         apiKeyPassthroughDesc:
           'Only applies to Anthropic API Key accounts. When enabled, messages/count_tokens are forwarded in passthrough mode with auth replacement only, while billing/concurrency/audit and safety filtering are preserved. Disable to roll back immediately.',
+        usageNormalize: 'Usage normalization',
+        usageNormalizeDesc:
+          'Only effective when Auto passthrough is enabled. When on, input is fixed to 1, output and cache_read keep upstream values, and cache_write is recomputed as (input + cache_read + cache_write) × ratio (rounded). The client response body is also rewritten.',
+        usageNormalizeRatio: 'Normalize ratio',
+        usageNormalizeRatioDesc: 'Ratio for recomputing cache_write, range 0.01–1, default 0.3 (30%).',
         webSearchEmulation: 'Web Search Emulation',
         webSearchEmulationDesc:
           'Enable web search emulation for this API Key account. When a pure web_search request is detected, the gateway calls a third-party search API and constructs the response locally. Default follows channel config.',
@@ -5759,19 +5764,19 @@ export default {
         openaiAllowClaudeCodeCodexPlugin: "Allow using the Codex plugin in Claude Code",
         openaiAllowClaudeCodeCodexPluginDesc:
           "Global switch; only affects OpenAI OAuth accounts that have 'Codex official clients only' enabled. When on, all such accounts additionally allow requests from the Claude Code Codex plugin (exact match on originator=Claude Code) without per-account config; upstream requests remain pass-through.",
-        oauthAccountHeadersTitle: 'OAuth Account Custom Headers',
+        oauthAccountHeadersTitle: 'Account Custom Headers',
         oauthAccountHeadersDescription:
-          'Filter OAuth/Setup Token upstream accounts by platform, account type, account ID, or account name, then set extra headers before forwarding upstream.',
+          'Filter OAuth/Setup Token and Anthropic API Key upstream accounts by platform, account type, account ID, or account name, then force-set extra headers before forwarding upstream.',
         oauthHeaderRuleAddRule: 'Add Rule',
-        oauthHeaderRuleNoRules: 'No header rules configured. OAuth upstream request headers are left untouched.',
+        oauthHeaderRuleNoRules: 'No header rules configured. Supported upstream request headers are left untouched.',
         oauthHeaderRuleTitle: 'Header Rule {index}',
         oauthHeaderRuleHide: 'Hide rule details',
         oauthHeaderRuleShow: 'Show rule details',
-        oauthHeaderRuleAllOAuthAccounts: 'All OAuth accounts',
+        oauthHeaderRuleAllOAuthAccounts: 'All OAuth/Setup Token accounts',
         oauthHeaderRulePlatforms: 'Platform Filter',
         oauthHeaderRulePlatformsHint: 'Select no platform to match every platform.',
         oauthHeaderRuleAccountTypes: 'Account Types',
-        oauthHeaderRuleAccountTypesHint: 'Select no type to match both OAuth and Setup Token.',
+        oauthHeaderRuleAccountTypesHint: 'Select no type to match OAuth and Setup Token. Select Claude Console explicitly for API Key accounts.',
         oauthHeaderRuleAccountIDs: 'Account IDs',
         oauthHeaderRuleAccountIDsPlaceholder: 'Example: 12, 34, 56',
         oauthHeaderRuleAccountIDsHint: 'Separate IDs with commas, spaces, or new lines. Leave empty to ignore account ID.',
@@ -5782,6 +5787,16 @@ export default {
         oauthHeaderRuleNameRegexHint: 'Optional. The regular expression is validated before saving.',
         oauthHeaderRuleHeaders: 'Header Settings',
         oauthHeaderRuleAddHeader: 'Add Header',
+        oauthHeaderRuleBulkImport: 'Bulk Import',
+        oauthHeaderRuleBulkImportPlaceholder:
+          'User-Agent: copilot/1.0.68 (client/github/cli darwin v24.16.0)\nAccept-Encoding: zstd,gzip,deflate,br\nContent-Type: application/json',
+        oauthHeaderRuleBulkImportHint:
+          'One header per line, formatted as Name: value. Colons inside values are preserved. Protected headers are still checked when saving.',
+        oauthHeaderRuleBulkImportApply: 'Parse & Import',
+        oauthHeaderRuleBulkImportInvalidLine:
+          'Header bulk import line {line} is invalid. Use Name: value.',
+        oauthHeaderRuleBulkImportEmpty: 'No valid headers parsed.',
+        oauthHeaderRuleBulkImportSuccess: 'Imported {count} header(s).',
         oauthHeaderRuleHeaderName: 'Header Name',
         oauthHeaderRuleHeaderNamePlaceholder: 'X-Custom-Header',
         oauthHeaderRuleHeaderValue: 'Header Value',
@@ -5789,7 +5804,7 @@ export default {
         oauthHeaderRuleHeadersHint:
           'An empty value deletes the matched header. Protected headers cannot be configured: Authorization, Cookie, Host, Content-Length, x-api-key, proxy/upgrade headers, and related connection headers.',
         oauthHeaderRuleOrderHint:
-          'Rules run from top to bottom. Later rules override the same header from earlier rules. Applies only to OAuth/Setup Token accounts.',
+          'Rules run from top to bottom. Later rules override the same header from earlier rules and finally override matching request headers. Claude Console API Key accounts must be selected explicitly.',
         oauthHeaderRuleInvalidAccountIDs:
           'Header rule {index} has an invalid account ID: {token}',
         oauthHeaderRuleInvalidRegex:

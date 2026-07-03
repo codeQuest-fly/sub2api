@@ -717,6 +717,69 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_BuildRequestRejectsInvalidBas
 	require.Error(t, err)
 }
 
+func TestGatewayService_AnthropicAPIKeyPassthrough_AppliesCustomHeaderRules(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	raw := `[
+		{
+			"enabled": true,
+			"platforms": ["anthropic"],
+			"account_types": ["apikey"],
+			"headers": {
+				"User-Agent": "claude-cli/2.1.179 (external, cli)",
+				"anthropic-client-version": "1.12603.1"
+			}
+		}
+	]`
+	storeOAuthAccountHeaderRulesCacheForTest(t, raw)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	c.Request.Header.Set("User-Agent", "client-before-rule")
+	c.Request.Header.Set("Anthropic-Client-Version", "client-version-before-rule")
+
+	svc := &GatewayService{
+		cfg: &config.Config{
+			Security: config.SecurityConfig{
+				URLAllowlist: config.URLAllowlistConfig{
+					Enabled: false,
+				},
+			},
+		},
+		settingService: &SettingService{},
+	}
+	account := &Account{
+		ID:       201,
+		Name:     "prod-claude-console",
+		Platform: PlatformAnthropic,
+		Type:     AccountTypeAPIKey,
+	}
+
+	req, _, err := svc.buildUpstreamRequestAnthropicAPIKeyPassthrough(
+		context.Background(),
+		c,
+		account,
+		[]byte(`{"model":"claude-3-7-sonnet-20250219","messages":[]}`),
+		"upstream-key",
+	)
+	require.NoError(t, err)
+	require.Equal(t, "claude-cli/2.1.179 (external, cli)", getHeaderRaw(req.Header, "user-agent"))
+	require.Equal(t, "1.12603.1", getHeaderRaw(req.Header, "anthropic-client-version"))
+	require.Equal(t, "upstream-key", getHeaderRaw(req.Header, "x-api-key"))
+
+	countTokensReq, err := svc.buildCountTokensRequestAnthropicAPIKeyPassthrough(
+		context.Background(),
+		c,
+		account,
+		[]byte(`{"model":"claude-3-7-sonnet-20250219","messages":[]}`),
+		"upstream-key",
+	)
+	require.NoError(t, err)
+	require.Equal(t, "claude-cli/2.1.179 (external, cli)", getHeaderRaw(countTokensReq.Header, "user-agent"))
+	require.Equal(t, "1.12603.1", getHeaderRaw(countTokensReq.Header, "anthropic-client-version"))
+	require.Equal(t, "upstream-key", getHeaderRaw(countTokensReq.Header, "x-api-key"))
+}
+
 func TestGatewayService_AnthropicOAuth_NotAffectedByAPIKeyPassthroughToggle(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
