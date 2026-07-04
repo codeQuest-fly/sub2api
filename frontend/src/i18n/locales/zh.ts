@@ -5930,12 +5930,12 @@ export default {
           '流式响应中仅处理 data: 后面是 JSON 的行；[DONE] 和非 JSON 内容会保持原样。每行一个点号路径。',
         responseBodyReplaceRules: '响应 Body 替换规则',
         responseBodyReplaceRulesPlaceholder:
-          'id msg_vrtx -> msg_\n[{"path":"message.id","from":"msg_vrtx","to":"msg_"}]',
+          'id msg_vrtx -> msg_\nmessage.id msg_vrtx -> msg_',
         responseBodyReplaceRulesHint:
           '非流式 JSON 响应写回客户端前按规则替换字符串字段值。单字段名会递归匹配所有同名字段，点号路径只匹配指定路径。',
         responseSSEReplaceRules: 'SSE 块替换规则',
         responseSSEReplaceRulesPlaceholder:
-          'id msg_vrtx -> msg_\n[{"path":"message.id","from":"msg_vrtx","to":"msg_"}]',
+          'id msg_vrtx -> msg_\nmessage.id msg_vrtx -> msg_',
         responseSSEReplaceRulesHint:
           '流式响应中仅处理 data: 后面是 JSON 的行；规则格式同响应 Body 替换规则。',
         oauthAccountHeadersTitle: '账号自定义 Header',

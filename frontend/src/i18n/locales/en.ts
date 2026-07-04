@@ -5776,12 +5776,12 @@ export default {
           'Only data: lines whose payload is JSON are modified. [DONE] and non-JSON payloads are preserved. Use one dot path per line.',
         responseBodyReplaceRules: 'Response Body Replace Rules',
         responseBodyReplaceRulesPlaceholder:
-          'id msg_vrtx -> msg_\n[{"path":"message.id","from":"msg_vrtx","to":"msg_"}]',
+          'id msg_vrtx -> msg_\nmessage.id msg_vrtx -> msg_',
         responseBodyReplaceRulesHint:
           'Replace string field values before non-streaming JSON responses are sent to clients. A bare field name recursively matches all fields with that name; a dotted path only matches that path.',
         responseSSEReplaceRules: 'SSE Data Replace Rules',
         responseSSEReplaceRulesPlaceholder:
-          'id msg_vrtx -> msg_\n[{"path":"message.id","from":"msg_vrtx","to":"msg_"}]',
+          'id msg_vrtx -> msg_\nmessage.id msg_vrtx -> msg_',
         responseSSEReplaceRulesHint:
           'Only data: lines whose payload is JSON are modified. Rule format is the same as response body replace rules.',
         oauthAccountHeadersTitle: 'Account Custom Headers',
