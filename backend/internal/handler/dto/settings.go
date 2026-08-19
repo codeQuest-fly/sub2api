@@ -178,6 +178,10 @@ type SystemSettings struct {
 	BackendModeEnabled bool `json:"backend_mode_enabled"`
 
 	// Gateway forwarding behavior
+	MessagesStreamFirstByteTimeoutEnabled            bool   `json:"messages_stream_first_byte_timeout_enabled"`
+	MessagesStreamFirstByteTimeoutSeconds            int    `json:"messages_stream_first_byte_timeout_seconds"`
+	MessagesNonStreamFirstByteTimeoutEnabled         bool   `json:"messages_non_stream_first_byte_timeout_enabled"`
+	MessagesNonStreamFirstByteTimeoutSeconds         int    `json:"messages_non_stream_first_byte_timeout_seconds"`
 	EnableFingerprintUnification                     bool   `json:"enable_fingerprint_unification"`
 	EnableMetadataPassthrough                        bool   `json:"enable_metadata_passthrough"`
 	EnableCCHSigning                                 bool   `json:"enable_cch_signing"`
@@ -186,6 +190,14 @@ type SystemSettings struct {
 	ClaudeOAuthSystemPromptBlocks                    string `json:"claude_oauth_system_prompt_blocks"`
 	ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs string `json:"claude_oauth_system_prompt_injection_api_key_account_ids"`
 	EnableAnthropicCacheTTL1hInjection               bool   `json:"enable_anthropic_cache_ttl_1h_injection"`
+	AnthropicCacheTTLInjectionTarget                 string `json:"anthropic_cache_ttl_injection_target"`
+	AnthropicCacheTTLInjectionAPIKeyAccountIDs       string `json:"anthropic_cache_ttl_injection_api_key_account_ids"`
+	EnableAnthropicMessageIDRewrite                  bool   `json:"enable_anthropic_message_id_rewrite"`
+	AnthropicMessageIDRewriteMode                    string `json:"anthropic_message_id_rewrite_mode"`
+	AnthropicMessageIDRewriteAPIKeyAccountIDs        string `json:"anthropic_message_id_rewrite_api_key_account_ids"`
+	EnableAnthropicForceHTTP1                        bool   `json:"enable_anthropic_force_http1"`
+	AnthropicForceHTTP1Mode                          string `json:"anthropic_force_http1_mode"`
+	AnthropicForceHTTP1APIKeyAccountIDs              string `json:"anthropic_force_http1_api_key_account_ids"`
 	RewriteMessageCacheControl                       bool   `json:"rewrite_message_cache_control"`
 	AntigravityUserAgentVersion                      string `json:"antigravity_user_agent_version"`
 	OpenAICodexUserAgent                             string `json:"openai_codex_user_agent"`
@@ -195,6 +207,7 @@ type SystemSettings struct {
 	ResponseSSEDeleteFields                          string `json:"response_sse_delete_fields"`
 	ResponseBodyReplaceRules                         string `json:"response_body_replace_rules"`
 	ResponseSSEReplaceRules                          string `json:"response_sse_replace_rules"`
+	GatewayDebugCaptureEnabled                       bool   `json:"gateway_debug_capture_enabled"`
 
 	// Web Search Emulation
 	WebSearchEmulationEnabled bool `json:"web_search_emulation_enabled"`

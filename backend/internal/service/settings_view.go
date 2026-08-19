@@ -188,6 +188,10 @@ type SystemSettings struct {
 	BackendModeEnabled bool
 
 	// Gateway forwarding behavior
+	MessagesStreamFirstByteTimeoutEnabled            bool   // 是否启用流式 /v1/messages 首字节超时
+	MessagesStreamFirstByteTimeoutSeconds            int    // 流式 /v1/messages 首字节超时秒数
+	MessagesNonStreamFirstByteTimeoutEnabled         bool   // 是否启用非流式 /v1/messages 首字节超时
+	MessagesNonStreamFirstByteTimeoutSeconds         int    // 非流式 /v1/messages 首字节超时秒数
 	EnableFingerprintUnification                     bool   // 是否统一 OAuth 账号的指纹头（默认 true）
 	EnableMetadataPassthrough                        bool   // 是否透传客户端原始 metadata（默认 false）
 	EnableCCHSigning                                 bool   // 是否对 billing header cch 进行签名（默认 false）
@@ -195,7 +199,15 @@ type SystemSettings struct {
 	ClaudeOAuthSystemPrompt                          string // Claude OAuth mimic 路径注入的通用扩展 system prompt；空值使用内置默认
 	ClaudeOAuthSystemPromptBlocks                    string // Claude OAuth mimic 路径注入的 system blocks JSON 配置；空值使用内置默认
 	ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs string // 额外启用 Claude system blocks 注入的 Anthropic API Key 账号 ID 数组 JSON
-	EnableAnthropicCacheTTL1hInjection               bool   // 是否对 Anthropic OAuth/SetupToken 请求体注入 1h cache_control ttl（默认 false）
+	EnableAnthropicCacheTTL1hInjection               bool   // 是否对 Anthropic 请求体注入 cache_control ttl（默认 false；历史字段名兼容）
+	AnthropicCacheTTLInjectionTarget                 string // cache_control ttl 注入目标：5m / 1h（默认 1h）
+	AnthropicCacheTTLInjectionAPIKeyAccountIDs       string // 额外启用 cache_control ttl 注入的 Anthropic API Key 账号 ID 数组 JSON
+	EnableAnthropicMessageIDRewrite                  bool   // 是否将 /v1/messages 响应 ID 改写为 Anthropic 官方 API Key 格式（默认 false）
+	AnthropicMessageIDRewriteMode                    string // 生效模式：selected / all（默认 selected）
+	AnthropicMessageIDRewriteAPIKeyAccountIDs        string // 启用消息 ID 改写的 Anthropic API Key 账号 ID 数组 JSON
+	EnableAnthropicForceHTTP1                        bool   // 是否强制 Anthropic API Key 上游使用 HTTP/1.1（默认 false）
+	AnthropicForceHTTP1Mode                          string // 生效模式：selected / all（默认 selected）
+	AnthropicForceHTTP1APIKeyAccountIDs              string // 启用强制 HTTP/1.1 的 Anthropic API Key 账号 ID 数组 JSON
 	RewriteMessageCacheControl                       bool   // 是否改写 messages[*].content[*].cache_control（默认 false）
 	AntigravityUserAgentVersion                      string // Antigravity 上游 User-Agent 版本号；空值使用配置/默认值
 	OpenAICodexUserAgent                             string // OpenAI Codex 上游完整 User-Agent；空值使用内置默认
@@ -205,6 +217,10 @@ type SystemSettings struct {
 	ResponseSSEDeleteFields                          string // 流式 SSE data JSON 转发给客户端前删除的字段路径
 	ResponseBodyReplaceRules                         string // 非流式 JSON 响应体转发给客户端前执行的字段替换规则
 	ResponseSSEReplaceRules                          string // 流式 SSE data JSON 转发给客户端前执行的字段替换规则
+	GatewayDebugCaptureEnabled                       bool   // 是否开启网关调试采集（默认 false）
+	GatewayDebugCaptureAccountIDs                    string // 调试采集命中的账号 ID 数组 JSON
+	GatewayDebugCaptureGroupIDs                      string // 调试采集命中的分组 ID 数组 JSON
+	GatewayDebugCapturePlatforms                     string // 调试采集命中的平台数组 JSON（anthropic/openai）
 
 	// Web Search Emulation
 	WebSearchEmulationEnabled bool // 是否启用 web search 模拟

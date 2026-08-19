@@ -103,6 +103,10 @@ const backendModeDBTimeout = 5 * time.Second
 
 // cachedGatewayForwardingSettings 缓存网关转发行为设置（进程内缓存，60s TTL）
 type cachedGatewayForwardingSettings struct {
+	messagesStreamFirstByteTimeoutEnabled            bool
+	messagesStreamFirstByteTimeoutSeconds            int
+	messagesNonStreamFirstByteTimeoutEnabled         bool
+	messagesNonStreamFirstByteTimeoutSeconds         int
 	fingerprintUnification                           bool
 	metadataPassthrough                              bool
 	cchSigning                                       bool
@@ -116,7 +120,19 @@ type cachedGatewayForwardingSettings struct {
 	responseBodyReplaceRules                         string
 	responseSSEReplaceRules                          string
 	anthropicCacheTTL1hInjection                     bool
+	anthropicCacheTTLInjectionTarget                 string
+	anthropicCacheTTLInjectionAPIKeyAccountIDs       string
+	anthropicMessageIDRewrite                        bool
+	anthropicMessageIDRewriteMode                    string
+	anthropicMessageIDRewriteAPIKeyAccountIDs        string
+	anthropicForceHTTP1                              bool
+	anthropicForceHTTP1Mode                          string
+	anthropicForceHTTP1APIKeyAccountIDs              string
 	rewriteMessageCacheControl                       bool
+	gatewayDebugCaptureEnabled                       bool
+	gatewayDebugCaptureAccountIDs                    string
+	gatewayDebugCaptureGroupIDs                      string
+	gatewayDebugCapturePlatforms                     string
 	expiresAt                                        int64 // unix nano
 }
 
@@ -1915,6 +1931,19 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyBackendModeEnabled] = strconv.FormatBool(settings.BackendModeEnabled)
 
 	// Gateway forwarding behavior
+	if settings.MessagesStreamFirstByteTimeoutSeconds < 0 || settings.MessagesNonStreamFirstByteTimeoutSeconds < 0 {
+		return nil, infraerrors.BadRequest("INVALID_MESSAGES_FIRST_BYTE_TIMEOUT", "messages first-byte timeout seconds must be non-negative")
+	}
+	if settings.MessagesStreamFirstByteTimeoutEnabled && settings.MessagesStreamFirstByteTimeoutSeconds <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_MESSAGES_STREAM_FIRST_BYTE_TIMEOUT", "streaming messages first-byte timeout must be greater than zero when enabled")
+	}
+	if settings.MessagesNonStreamFirstByteTimeoutEnabled && settings.MessagesNonStreamFirstByteTimeoutSeconds <= 0 {
+		return nil, infraerrors.BadRequest("INVALID_MESSAGES_NON_STREAM_FIRST_BYTE_TIMEOUT", "non-streaming messages first-byte timeout must be greater than zero when enabled")
+	}
+	updates[SettingKeyMessagesStreamFirstByteTimeoutEnabled] = strconv.FormatBool(settings.MessagesStreamFirstByteTimeoutEnabled)
+	updates[SettingKeyMessagesStreamFirstByteTimeoutSeconds] = strconv.Itoa(settings.MessagesStreamFirstByteTimeoutSeconds)
+	updates[SettingKeyMessagesNonStreamFirstByteTimeoutEnabled] = strconv.FormatBool(settings.MessagesNonStreamFirstByteTimeoutEnabled)
+	updates[SettingKeyMessagesNonStreamFirstByteTimeoutSeconds] = strconv.Itoa(settings.MessagesNonStreamFirstByteTimeoutSeconds)
 	updates[SettingKeyEnableFingerprintUnification] = strconv.FormatBool(settings.EnableFingerprintUnification)
 	updates[SettingKeyEnableMetadataPassthrough] = strconv.FormatBool(settings.EnableMetadataPassthrough)
 	updates[SettingKeyEnableCCHSigning] = strconv.FormatBool(settings.EnableCCHSigning)
@@ -1953,7 +1982,50 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	}
 	updates[SettingKeyResponseSSEReplaceRules] = responseSSEReplaceRules
 	updates[SettingKeyEnableAnthropicCacheTTL1hInjection] = strconv.FormatBool(settings.EnableAnthropicCacheTTL1hInjection)
+	if err := ValidateAnthropicCacheTTLInjectionTarget(settings.AnthropicCacheTTLInjectionTarget); err != nil {
+		return nil, err
+	}
+	cacheTTLInjectionTarget := normalizeAnthropicCacheTTLInjectionTarget(settings.AnthropicCacheTTLInjectionTarget)
+	updates[SettingKeyAnthropicCacheTTLInjectionTarget] = cacheTTLInjectionTarget
+	if err := ValidateAnthropicCacheTTLInjectionAPIKeyAccountIDs(settings.AnthropicCacheTTLInjectionAPIKeyAccountIDs); err != nil {
+		return nil, err
+	}
+	updates[SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs] = strings.TrimSpace(settings.AnthropicCacheTTLInjectionAPIKeyAccountIDs)
+	updates[SettingKeyEnableAnthropicMessageIDRewrite] = strconv.FormatBool(settings.EnableAnthropicMessageIDRewrite)
+	if err := ValidateAnthropicMessageIDRewriteMode(settings.AnthropicMessageIDRewriteMode); err != nil {
+		return nil, err
+	}
+	updates[SettingKeyAnthropicMessageIDRewriteMode] = normalizeAnthropicMessageIDRewriteMode(settings.AnthropicMessageIDRewriteMode)
+	if err := ValidateAnthropicMessageIDRewriteAPIKeyAccountIDs(settings.AnthropicMessageIDRewriteAPIKeyAccountIDs); err != nil {
+		return nil, err
+	}
+	updates[SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs] = strings.TrimSpace(settings.AnthropicMessageIDRewriteAPIKeyAccountIDs)
+	updates[SettingKeyEnableAnthropicForceHTTP1] = strconv.FormatBool(settings.EnableAnthropicForceHTTP1)
+	if err := ValidateAnthropicForceHTTP1Mode(settings.AnthropicForceHTTP1Mode); err != nil {
+		return nil, err
+	}
+	updates[SettingKeyAnthropicForceHTTP1Mode] = normalizeAnthropicForceHTTP1Mode(settings.AnthropicForceHTTP1Mode)
+	if err := ValidateAnthropicForceHTTP1APIKeyAccountIDs(settings.AnthropicForceHTTP1APIKeyAccountIDs); err != nil {
+		return nil, err
+	}
+	updates[SettingKeyAnthropicForceHTTP1APIKeyAccountIDs] = strings.TrimSpace(settings.AnthropicForceHTTP1APIKeyAccountIDs)
 	updates[SettingKeyRewriteMessageCacheControl] = strconv.FormatBool(settings.RewriteMessageCacheControl)
+	updates[SettingKeyGatewayDebugCaptureEnabled] = strconv.FormatBool(settings.GatewayDebugCaptureEnabled)
+	gatewayDebugCaptureAccountIDs, err := NormalizeGatewayDebugCaptureAccountIDs(settings.GatewayDebugCaptureAccountIDs)
+	if err != nil {
+		return nil, err
+	}
+	updates[SettingKeyGatewayDebugCaptureAccountIDs] = gatewayDebugCaptureAccountIDs
+	gatewayDebugCaptureGroupIDs, err := NormalizeGatewayDebugCaptureGroupIDs(settings.GatewayDebugCaptureGroupIDs)
+	if err != nil {
+		return nil, err
+	}
+	updates[SettingKeyGatewayDebugCaptureGroupIDs] = gatewayDebugCaptureGroupIDs
+	gatewayDebugCapturePlatforms, err := NormalizeGatewayDebugCapturePlatforms(settings.GatewayDebugCapturePlatforms)
+	if err != nil {
+		return nil, err
+	}
+	updates[SettingKeyGatewayDebugCapturePlatforms] = gatewayDebugCapturePlatforms
 	updates[SettingKeyAntigravityUserAgentVersion] = antigravity.NormalizeUserAgentVersion(settings.AntigravityUserAgentVersion)
 	updates[SettingKeyOpenAICodexUserAgent] = strings.TrimSpace(settings.OpenAICodexUserAgent)
 	updates[SettingKeyOpenAIAllowClaudeCodeCodexPlugin] = strconv.FormatBool(settings.OpenAIAllowClaudeCodeCodexPlugin)
@@ -2078,6 +2150,10 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 	})
 	gatewayForwardingSF.Forget("gateway_forwarding")
 	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{
+		messagesStreamFirstByteTimeoutEnabled:            settings.MessagesStreamFirstByteTimeoutEnabled,
+		messagesStreamFirstByteTimeoutSeconds:            settings.MessagesStreamFirstByteTimeoutSeconds,
+		messagesNonStreamFirstByteTimeoutEnabled:         settings.MessagesNonStreamFirstByteTimeoutEnabled,
+		messagesNonStreamFirstByteTimeoutSeconds:         settings.MessagesNonStreamFirstByteTimeoutSeconds,
 		fingerprintUnification:                           settings.EnableFingerprintUnification,
 		metadataPassthrough:                              settings.EnableMetadataPassthrough,
 		cchSigning:                                       settings.EnableCCHSigning,
@@ -2091,7 +2167,19 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 		responseBodyReplaceRules:                         settings.ResponseBodyReplaceRules,
 		responseSSEReplaceRules:                          settings.ResponseSSEReplaceRules,
 		anthropicCacheTTL1hInjection:                     settings.EnableAnthropicCacheTTL1hInjection,
+		anthropicCacheTTLInjectionTarget:                 normalizeAnthropicCacheTTLInjectionTarget(settings.AnthropicCacheTTLInjectionTarget),
+		anthropicCacheTTLInjectionAPIKeyAccountIDs:       strings.TrimSpace(settings.AnthropicCacheTTLInjectionAPIKeyAccountIDs),
+		anthropicMessageIDRewrite:                        settings.EnableAnthropicMessageIDRewrite,
+		anthropicMessageIDRewriteMode:                    normalizeAnthropicMessageIDRewriteMode(settings.AnthropicMessageIDRewriteMode),
+		anthropicMessageIDRewriteAPIKeyAccountIDs:        strings.TrimSpace(settings.AnthropicMessageIDRewriteAPIKeyAccountIDs),
+		anthropicForceHTTP1:                              settings.EnableAnthropicForceHTTP1,
+		anthropicForceHTTP1Mode:                          normalizeAnthropicForceHTTP1Mode(settings.AnthropicForceHTTP1Mode),
+		anthropicForceHTTP1APIKeyAccountIDs:              strings.TrimSpace(settings.AnthropicForceHTTP1APIKeyAccountIDs),
 		rewriteMessageCacheControl:                       settings.RewriteMessageCacheControl,
+		gatewayDebugCaptureEnabled:                       settings.GatewayDebugCaptureEnabled,
+		gatewayDebugCaptureAccountIDs:                    strings.TrimSpace(settings.GatewayDebugCaptureAccountIDs),
+		gatewayDebugCaptureGroupIDs:                      strings.TrimSpace(settings.GatewayDebugCaptureGroupIDs),
+		gatewayDebugCapturePlatforms:                     strings.TrimSpace(settings.GatewayDebugCapturePlatforms),
 		expiresAt:                                        time.Now().Add(gatewayForwardingCacheTTL).UnixNano(),
 	})
 	s.antigravityUAVersionSF.Forget("antigravity_user_agent_version")
@@ -2143,6 +2231,43 @@ func (s *SettingService) refreshCachedSettings(settings *SystemSettings) {
 
 func (s *SettingService) defaultRewriteMessageCacheControl() bool {
 	return false
+}
+
+func (s *SettingService) defaultMessagesFirstByteTimeoutSettings() (streamEnabled bool, streamSeconds int, nonStreamEnabled bool, nonStreamSeconds int) {
+	if s == nil || s.cfg == nil || s.cfg.Gateway.MessagesFirstByteTimeout <= 0 {
+		return false, 0, false, 0
+	}
+	legacySeconds := s.cfg.Gateway.MessagesFirstByteTimeout
+	return true, legacySeconds, true, legacySeconds
+}
+
+func (s *SettingService) resolveMessagesFirstByteTimeoutSettings(values map[string]string) (streamEnabled bool, streamSeconds int, nonStreamEnabled bool, nonStreamSeconds int) {
+	streamEnabled, streamSeconds, nonStreamEnabled, nonStreamSeconds = s.defaultMessagesFirstByteTimeoutSettings()
+	if v, ok := values[SettingKeyMessagesFirstByteTimeout]; ok && strings.TrimSpace(v) != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed >= 0 {
+			streamEnabled = parsed > 0
+			streamSeconds = parsed
+			nonStreamEnabled = parsed > 0
+			nonStreamSeconds = parsed
+		}
+	}
+	if v, ok := values[SettingKeyMessagesStreamFirstByteTimeoutEnabled]; ok {
+		streamEnabled = v == "true"
+	}
+	if v, ok := values[SettingKeyMessagesStreamFirstByteTimeoutSeconds]; ok && strings.TrimSpace(v) != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed >= 0 {
+			streamSeconds = parsed
+		}
+	}
+	if v, ok := values[SettingKeyMessagesNonStreamFirstByteTimeoutEnabled]; ok {
+		nonStreamEnabled = v == "true"
+	}
+	if v, ok := values[SettingKeyMessagesNonStreamFirstByteTimeoutSeconds]; ok && strings.TrimSpace(v) != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed >= 0 {
+			nonStreamSeconds = parsed
+		}
+	}
+	return streamEnabled && streamSeconds > 0, streamSeconds, nonStreamEnabled && nonStreamSeconds > 0, nonStreamSeconds
 }
 
 func (s *SettingService) validateDefaultSubscriptionGroups(ctx context.Context, items []DefaultSubscriptionSetting) error {
@@ -2296,23 +2421,34 @@ func (s *SettingService) IsBackendModeEnabled(ctx context.Context) bool {
 }
 
 type gatewayForwardingSettingsResult struct {
-	fp, mp, cch, claudeOAuthSystemPromptInjection, cacheTTL1h, rewriteMessageCacheControl bool
-	claudeOAuthSystemPrompt, claudeOAuthSystemPromptBlocks                                string
-	claudeOAuthSystemPromptInjectionAPIKeyAccountIDs                                      string
-	oauthAccountHeaderRules, responseBodyDeleteFields, responseSSEDeleteFields            string
-	responseBodyReplaceRules, responseSSEReplaceRules                                     string
+	messagesStreamFirstByteTimeoutEnabled, messagesNonStreamFirstByteTimeoutEnabled                                                       bool
+	messagesStreamFirstByteTimeoutSeconds, messagesNonStreamFirstByteTimeoutSeconds                                                       int
+	fp, mp, cch, claudeOAuthSystemPromptInjection, cacheTTL1h, anthropicMessageIDRewrite, anthropicForceHTTP1, rewriteMessageCacheControl bool
+	claudeOAuthSystemPrompt, claudeOAuthSystemPromptBlocks                                                                                string
+	claudeOAuthSystemPromptInjectionAPIKeyAccountIDs                                                                                      string
+	cacheTTLInjectionTarget, cacheTTLInjectionAPIKeyAccountIDs                                                                            string
+	anthropicMessageIDRewriteMode, anthropicMessageIDRewriteAPIKeyAccountIDs                                                              string
+	anthropicForceHTTP1Mode, anthropicForceHTTP1APIKeyAccountIDs                                                                          string
+	oauthAccountHeaderRules, responseBodyDeleteFields, responseSSEDeleteFields                                                            string
+	responseBodyReplaceRules, responseSSEReplaceRules                                                                                     string
+	gatewayDebugCaptureAccountIDs, gatewayDebugCaptureGroupIDs, gatewayDebugCapturePlatforms                                              string
+	gatewayDebugCaptureEnabled                                                                                                            bool
 }
 
 func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context) gatewayForwardingSettingsResult {
 	if cached, ok := gatewayForwardingCache.Load().(*cachedGatewayForwardingSettings); ok && cached != nil {
 		if time.Now().UnixNano() < cached.expiresAt {
 			return gatewayForwardingSettingsResult{
-				fp:                               cached.fingerprintUnification,
-				mp:                               cached.metadataPassthrough,
-				cch:                              cached.cchSigning,
-				claudeOAuthSystemPromptInjection: cached.claudeOAuthSystemPromptInjection,
-				claudeOAuthSystemPrompt:          cached.claudeOAuthSystemPrompt,
-				claudeOAuthSystemPromptBlocks:    cached.claudeOAuthSystemPromptBlocks,
+				messagesStreamFirstByteTimeoutEnabled:    cached.messagesStreamFirstByteTimeoutEnabled,
+				messagesStreamFirstByteTimeoutSeconds:    cached.messagesStreamFirstByteTimeoutSeconds,
+				messagesNonStreamFirstByteTimeoutEnabled: cached.messagesNonStreamFirstByteTimeoutEnabled,
+				messagesNonStreamFirstByteTimeoutSeconds: cached.messagesNonStreamFirstByteTimeoutSeconds,
+				fp:                                       cached.fingerprintUnification,
+				mp:                                       cached.metadataPassthrough,
+				cch:                                      cached.cchSigning,
+				claudeOAuthSystemPromptInjection:         cached.claudeOAuthSystemPromptInjection,
+				claudeOAuthSystemPrompt:                  cached.claudeOAuthSystemPrompt,
+				claudeOAuthSystemPromptBlocks:            cached.claudeOAuthSystemPromptBlocks,
 				claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: cached.claudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
 				oauthAccountHeaderRules:                          cached.oauthAccountHeaderRules,
 				responseBodyDeleteFields:                         cached.responseBodyDeleteFields,
@@ -2320,7 +2456,19 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 				responseBodyReplaceRules:                         cached.responseBodyReplaceRules,
 				responseSSEReplaceRules:                          cached.responseSSEReplaceRules,
 				cacheTTL1h:                                       cached.anthropicCacheTTL1hInjection,
+				cacheTTLInjectionTarget:                          cached.anthropicCacheTTLInjectionTarget,
+				cacheTTLInjectionAPIKeyAccountIDs:                cached.anthropicCacheTTLInjectionAPIKeyAccountIDs,
+				anthropicMessageIDRewrite:                        cached.anthropicMessageIDRewrite,
+				anthropicMessageIDRewriteMode:                    normalizeAnthropicMessageIDRewriteMode(cached.anthropicMessageIDRewriteMode),
+				anthropicMessageIDRewriteAPIKeyAccountIDs:        cached.anthropicMessageIDRewriteAPIKeyAccountIDs,
+				anthropicForceHTTP1:                              cached.anthropicForceHTTP1,
+				anthropicForceHTTP1Mode:                          normalizeAnthropicForceHTTP1Mode(cached.anthropicForceHTTP1Mode),
+				anthropicForceHTTP1APIKeyAccountIDs:              cached.anthropicForceHTTP1APIKeyAccountIDs,
 				rewriteMessageCacheControl:                       cached.rewriteMessageCacheControl,
+				gatewayDebugCaptureEnabled:                       cached.gatewayDebugCaptureEnabled,
+				gatewayDebugCaptureAccountIDs:                    cached.gatewayDebugCaptureAccountIDs,
+				gatewayDebugCaptureGroupIDs:                      cached.gatewayDebugCaptureGroupIDs,
+				gatewayDebugCapturePlatforms:                     cached.gatewayDebugCapturePlatforms,
 			}
 		}
 	}
@@ -2328,12 +2476,16 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 		if cached, ok := gatewayForwardingCache.Load().(*cachedGatewayForwardingSettings); ok && cached != nil {
 			if time.Now().UnixNano() < cached.expiresAt {
 				return gatewayForwardingSettingsResult{
-					fp:                               cached.fingerprintUnification,
-					mp:                               cached.metadataPassthrough,
-					cch:                              cached.cchSigning,
-					claudeOAuthSystemPromptInjection: cached.claudeOAuthSystemPromptInjection,
-					claudeOAuthSystemPrompt:          cached.claudeOAuthSystemPrompt,
-					claudeOAuthSystemPromptBlocks:    cached.claudeOAuthSystemPromptBlocks,
+					messagesStreamFirstByteTimeoutEnabled:    cached.messagesStreamFirstByteTimeoutEnabled,
+					messagesStreamFirstByteTimeoutSeconds:    cached.messagesStreamFirstByteTimeoutSeconds,
+					messagesNonStreamFirstByteTimeoutEnabled: cached.messagesNonStreamFirstByteTimeoutEnabled,
+					messagesNonStreamFirstByteTimeoutSeconds: cached.messagesNonStreamFirstByteTimeoutSeconds,
+					fp:                                       cached.fingerprintUnification,
+					mp:                                       cached.metadataPassthrough,
+					cch:                                      cached.cchSigning,
+					claudeOAuthSystemPromptInjection:         cached.claudeOAuthSystemPromptInjection,
+					claudeOAuthSystemPrompt:                  cached.claudeOAuthSystemPrompt,
+					claudeOAuthSystemPromptBlocks:            cached.claudeOAuthSystemPromptBlocks,
 					claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: cached.claudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
 					oauthAccountHeaderRules:                          cached.oauthAccountHeaderRules,
 					responseBodyDeleteFields:                         cached.responseBodyDeleteFields,
@@ -2341,13 +2493,30 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 					responseBodyReplaceRules:                         cached.responseBodyReplaceRules,
 					responseSSEReplaceRules:                          cached.responseSSEReplaceRules,
 					cacheTTL1h:                                       cached.anthropicCacheTTL1hInjection,
+					cacheTTLInjectionTarget:                          cached.anthropicCacheTTLInjectionTarget,
+					cacheTTLInjectionAPIKeyAccountIDs:                cached.anthropicCacheTTLInjectionAPIKeyAccountIDs,
+					anthropicMessageIDRewrite:                        cached.anthropicMessageIDRewrite,
+					anthropicMessageIDRewriteMode:                    normalizeAnthropicMessageIDRewriteMode(cached.anthropicMessageIDRewriteMode),
+					anthropicMessageIDRewriteAPIKeyAccountIDs:        cached.anthropicMessageIDRewriteAPIKeyAccountIDs,
+					anthropicForceHTTP1:                              cached.anthropicForceHTTP1,
+					anthropicForceHTTP1Mode:                          normalizeAnthropicForceHTTP1Mode(cached.anthropicForceHTTP1Mode),
+					anthropicForceHTTP1APIKeyAccountIDs:              cached.anthropicForceHTTP1APIKeyAccountIDs,
 					rewriteMessageCacheControl:                       cached.rewriteMessageCacheControl,
+					gatewayDebugCaptureEnabled:                       cached.gatewayDebugCaptureEnabled,
+					gatewayDebugCaptureAccountIDs:                    cached.gatewayDebugCaptureAccountIDs,
+					gatewayDebugCaptureGroupIDs:                      cached.gatewayDebugCaptureGroupIDs,
+					gatewayDebugCapturePlatforms:                     cached.gatewayDebugCapturePlatforms,
 				}, nil
 			}
 		}
 		dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gatewayForwardingDBTimeout)
 		defer cancel()
 		values, err := s.settingRepo.GetMultiple(dbCtx, []string{
+			SettingKeyMessagesFirstByteTimeout,
+			SettingKeyMessagesStreamFirstByteTimeoutEnabled,
+			SettingKeyMessagesStreamFirstByteTimeoutSeconds,
+			SettingKeyMessagesNonStreamFirstByteTimeoutEnabled,
+			SettingKeyMessagesNonStreamFirstByteTimeoutSeconds,
 			SettingKeyEnableFingerprintUnification,
 			SettingKeyEnableMetadataPassthrough,
 			SettingKeyEnableCCHSigning,
@@ -2361,21 +2530,51 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			SettingKeyResponseBodyReplaceRules,
 			SettingKeyResponseSSEReplaceRules,
 			SettingKeyEnableAnthropicCacheTTL1hInjection,
+			SettingKeyAnthropicCacheTTLInjectionTarget,
+			SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs,
+			SettingKeyEnableAnthropicMessageIDRewrite,
+			SettingKeyAnthropicMessageIDRewriteMode,
+			SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs,
+			SettingKeyEnableAnthropicForceHTTP1,
+			SettingKeyAnthropicForceHTTP1Mode,
+			SettingKeyAnthropicForceHTTP1APIKeyAccountIDs,
 			SettingKeyRewriteMessageCacheControl,
+			SettingKeyGatewayDebugCaptureEnabled,
+			SettingKeyGatewayDebugCaptureAccountIDs,
+			SettingKeyGatewayDebugCaptureGroupIDs,
+			SettingKeyGatewayDebugCapturePlatforms,
 		})
 		if err != nil {
 			slog.Warn("failed to get gateway forwarding settings", "error", err)
+			streamEnabled, streamSeconds, nonStreamEnabled, nonStreamSeconds := s.defaultMessagesFirstByteTimeoutSettings()
 			gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{
-				fingerprintUnification:           true,
-				metadataPassthrough:              false,
-				cchSigning:                       false,
-				claudeOAuthSystemPromptInjection: true,
-				anthropicCacheTTL1hInjection:     false,
-				rewriteMessageCacheControl:       s.defaultRewriteMessageCacheControl(),
-				expiresAt:                        time.Now().Add(gatewayForwardingErrorTTL).UnixNano(),
+				messagesStreamFirstByteTimeoutEnabled:      streamEnabled,
+				messagesStreamFirstByteTimeoutSeconds:      streamSeconds,
+				messagesNonStreamFirstByteTimeoutEnabled:   nonStreamEnabled,
+				messagesNonStreamFirstByteTimeoutSeconds:   nonStreamSeconds,
+				fingerprintUnification:                     true,
+				metadataPassthrough:                        false,
+				cchSigning:                                 false,
+				claudeOAuthSystemPromptInjection:           true,
+				anthropicCacheTTL1hInjection:               false,
+				anthropicCacheTTLInjectionTarget:           cacheTTLTarget1h,
+				anthropicCacheTTLInjectionAPIKeyAccountIDs: "[]",
+				anthropicMessageIDRewrite:                  false,
+				anthropicMessageIDRewriteMode:              anthropicMessageIDRewriteModeSelected,
+				anthropicMessageIDRewriteAPIKeyAccountIDs:  "[]",
+				anthropicForceHTTP1:                        false,
+				anthropicForceHTTP1Mode:                    anthropicForceHTTP1ModeSelected,
+				anthropicForceHTTP1APIKeyAccountIDs:        "[]",
+				rewriteMessageCacheControl:                 s.defaultRewriteMessageCacheControl(),
+				gatewayDebugCaptureEnabled:                 false,
+				gatewayDebugCaptureAccountIDs:              "[]",
+				gatewayDebugCaptureGroupIDs:                "[]",
+				gatewayDebugCapturePlatforms:               "[]",
+				expiresAt:                                  time.Now().Add(gatewayForwardingErrorTTL).UnixNano(),
 			})
-			return gatewayForwardingSettingsResult{fp: true, claudeOAuthSystemPromptInjection: true, rewriteMessageCacheControl: s.defaultRewriteMessageCacheControl()}, nil
+			return gatewayForwardingSettingsResult{messagesStreamFirstByteTimeoutEnabled: streamEnabled, messagesStreamFirstByteTimeoutSeconds: streamSeconds, messagesNonStreamFirstByteTimeoutEnabled: nonStreamEnabled, messagesNonStreamFirstByteTimeoutSeconds: nonStreamSeconds, fp: true, claudeOAuthSystemPromptInjection: true, cacheTTLInjectionTarget: cacheTTLTarget1h, cacheTTLInjectionAPIKeyAccountIDs: "[]", anthropicMessageIDRewriteMode: anthropicMessageIDRewriteModeSelected, anthropicMessageIDRewriteAPIKeyAccountIDs: "[]", anthropicForceHTTP1Mode: anthropicForceHTTP1ModeSelected, anthropicForceHTTP1APIKeyAccountIDs: "[]", rewriteMessageCacheControl: s.defaultRewriteMessageCacheControl(), gatewayDebugCaptureAccountIDs: "[]", gatewayDebugCaptureGroupIDs: "[]", gatewayDebugCapturePlatforms: "[]"}, nil
 		}
+		streamEnabled, streamSeconds, nonStreamEnabled, nonStreamSeconds := s.resolveMessagesFirstByteTimeoutSettings(values)
 		fp := true
 		if v, ok := values[SettingKeyEnableFingerprintUnification]; ok && v != "" {
 			fp = v == "true"
@@ -2395,11 +2594,45 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 		responseBodyReplaceRules := values[SettingKeyResponseBodyReplaceRules]
 		responseSSEReplaceRules := values[SettingKeyResponseSSEReplaceRules]
 		cacheTTL1h := values[SettingKeyEnableAnthropicCacheTTL1hInjection] == "true"
+		cacheTTLInjectionTarget := normalizeAnthropicCacheTTLInjectionTarget(values[SettingKeyAnthropicCacheTTLInjectionTarget])
+		cacheTTLInjectionAPIKeyAccountIDs := values[SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs]
+		if strings.TrimSpace(cacheTTLInjectionAPIKeyAccountIDs) == "" {
+			cacheTTLInjectionAPIKeyAccountIDs = "[]"
+		}
+		anthropicMessageIDRewrite := values[SettingKeyEnableAnthropicMessageIDRewrite] == "true"
+		anthropicMessageIDRewriteMode := normalizeAnthropicMessageIDRewriteMode(values[SettingKeyAnthropicMessageIDRewriteMode])
+		anthropicMessageIDRewriteAPIKeyAccountIDs := values[SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs]
+		if strings.TrimSpace(anthropicMessageIDRewriteAPIKeyAccountIDs) == "" {
+			anthropicMessageIDRewriteAPIKeyAccountIDs = "[]"
+		}
+		anthropicForceHTTP1 := values[SettingKeyEnableAnthropicForceHTTP1] == "true"
+		anthropicForceHTTP1Mode := normalizeAnthropicForceHTTP1Mode(values[SettingKeyAnthropicForceHTTP1Mode])
+		anthropicForceHTTP1APIKeyAccountIDs := values[SettingKeyAnthropicForceHTTP1APIKeyAccountIDs]
+		if strings.TrimSpace(anthropicForceHTTP1APIKeyAccountIDs) == "" {
+			anthropicForceHTTP1APIKeyAccountIDs = "[]"
+		}
 		rewriteMessageCacheControl := s.defaultRewriteMessageCacheControl()
 		if v, ok := values[SettingKeyRewriteMessageCacheControl]; ok && v != "" {
 			rewriteMessageCacheControl = v == "true"
 		}
+		gatewayDebugCaptureEnabled := values[SettingKeyGatewayDebugCaptureEnabled] == "true"
+		gatewayDebugCaptureAccountIDs := strings.TrimSpace(values[SettingKeyGatewayDebugCaptureAccountIDs])
+		if gatewayDebugCaptureAccountIDs == "" {
+			gatewayDebugCaptureAccountIDs = "[]"
+		}
+		gatewayDebugCaptureGroupIDs := strings.TrimSpace(values[SettingKeyGatewayDebugCaptureGroupIDs])
+		if gatewayDebugCaptureGroupIDs == "" {
+			gatewayDebugCaptureGroupIDs = "[]"
+		}
+		gatewayDebugCapturePlatforms := strings.TrimSpace(values[SettingKeyGatewayDebugCapturePlatforms])
+		if gatewayDebugCapturePlatforms == "" {
+			gatewayDebugCapturePlatforms = "[]"
+		}
 		gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{
+			messagesStreamFirstByteTimeoutEnabled:            streamEnabled,
+			messagesStreamFirstByteTimeoutSeconds:            streamSeconds,
+			messagesNonStreamFirstByteTimeoutEnabled:         nonStreamEnabled,
+			messagesNonStreamFirstByteTimeoutSeconds:         nonStreamSeconds,
 			fingerprintUnification:                           fp,
 			metadataPassthrough:                              mp,
 			cchSigning:                                       cch,
@@ -2413,16 +2646,32 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			responseBodyReplaceRules:                         responseBodyReplaceRules,
 			responseSSEReplaceRules:                          responseSSEReplaceRules,
 			anthropicCacheTTL1hInjection:                     cacheTTL1h,
+			anthropicCacheTTLInjectionTarget:                 cacheTTLInjectionTarget,
+			anthropicCacheTTLInjectionAPIKeyAccountIDs:       cacheTTLInjectionAPIKeyAccountIDs,
+			anthropicMessageIDRewrite:                        anthropicMessageIDRewrite,
+			anthropicMessageIDRewriteMode:                    anthropicMessageIDRewriteMode,
+			anthropicMessageIDRewriteAPIKeyAccountIDs:        anthropicMessageIDRewriteAPIKeyAccountIDs,
+			anthropicForceHTTP1:                              anthropicForceHTTP1,
+			anthropicForceHTTP1Mode:                          anthropicForceHTTP1Mode,
+			anthropicForceHTTP1APIKeyAccountIDs:              anthropicForceHTTP1APIKeyAccountIDs,
 			rewriteMessageCacheControl:                       rewriteMessageCacheControl,
+			gatewayDebugCaptureEnabled:                       gatewayDebugCaptureEnabled,
+			gatewayDebugCaptureAccountIDs:                    gatewayDebugCaptureAccountIDs,
+			gatewayDebugCaptureGroupIDs:                      gatewayDebugCaptureGroupIDs,
+			gatewayDebugCapturePlatforms:                     gatewayDebugCapturePlatforms,
 			expiresAt:                                        time.Now().Add(gatewayForwardingCacheTTL).UnixNano(),
 		})
 		return gatewayForwardingSettingsResult{
-			fp:                               fp,
-			mp:                               mp,
-			cch:                              cch,
-			claudeOAuthSystemPromptInjection: systemPromptInjection,
-			claudeOAuthSystemPrompt:          systemPrompt,
-			claudeOAuthSystemPromptBlocks:    systemPromptBlocks,
+			messagesStreamFirstByteTimeoutEnabled:    streamEnabled,
+			messagesStreamFirstByteTimeoutSeconds:    streamSeconds,
+			messagesNonStreamFirstByteTimeoutEnabled: nonStreamEnabled,
+			messagesNonStreamFirstByteTimeoutSeconds: nonStreamSeconds,
+			fp:                                       fp,
+			mp:                                       mp,
+			cch:                                      cch,
+			claudeOAuthSystemPromptInjection:         systemPromptInjection,
+			claudeOAuthSystemPrompt:                  systemPrompt,
+			claudeOAuthSystemPromptBlocks:            systemPromptBlocks,
 			claudeOAuthSystemPromptInjectionAPIKeyAccountIDs: systemPromptInjectionAPIKeyAccountIDs,
 			oauthAccountHeaderRules:                          oauthAccountHeaderRules,
 			responseBodyDeleteFields:                         responseBodyDeleteFields,
@@ -2430,13 +2679,33 @@ func (s *SettingService) getGatewayForwardingSettingsCached(ctx context.Context)
 			responseBodyReplaceRules:                         responseBodyReplaceRules,
 			responseSSEReplaceRules:                          responseSSEReplaceRules,
 			cacheTTL1h:                                       cacheTTL1h,
+			cacheTTLInjectionTarget:                          cacheTTLInjectionTarget,
+			cacheTTLInjectionAPIKeyAccountIDs:                cacheTTLInjectionAPIKeyAccountIDs,
+			anthropicMessageIDRewrite:                        anthropicMessageIDRewrite,
+			anthropicMessageIDRewriteMode:                    anthropicMessageIDRewriteMode,
+			anthropicMessageIDRewriteAPIKeyAccountIDs:        anthropicMessageIDRewriteAPIKeyAccountIDs,
+			anthropicForceHTTP1:                              anthropicForceHTTP1,
+			anthropicForceHTTP1Mode:                          anthropicForceHTTP1Mode,
+			anthropicForceHTTP1APIKeyAccountIDs:              anthropicForceHTTP1APIKeyAccountIDs,
 			rewriteMessageCacheControl:                       rewriteMessageCacheControl,
+			gatewayDebugCaptureEnabled:                       gatewayDebugCaptureEnabled,
+			gatewayDebugCaptureAccountIDs:                    gatewayDebugCaptureAccountIDs,
+			gatewayDebugCaptureGroupIDs:                      gatewayDebugCaptureGroupIDs,
+			gatewayDebugCapturePlatforms:                     gatewayDebugCapturePlatforms,
 		}, nil
 	})
 	if r, ok := val.(gatewayForwardingSettingsResult); ok {
 		return r
 	}
-	return gatewayForwardingSettingsResult{fp: true, claudeOAuthSystemPromptInjection: true}
+	streamEnabled, streamSeconds, nonStreamEnabled, nonStreamSeconds := s.defaultMessagesFirstByteTimeoutSettings()
+	return gatewayForwardingSettingsResult{messagesStreamFirstByteTimeoutEnabled: streamEnabled, messagesStreamFirstByteTimeoutSeconds: streamSeconds, messagesNonStreamFirstByteTimeoutEnabled: nonStreamEnabled, messagesNonStreamFirstByteTimeoutSeconds: nonStreamSeconds, fp: true, claudeOAuthSystemPromptInjection: true, cacheTTLInjectionTarget: cacheTTLTarget1h, cacheTTLInjectionAPIKeyAccountIDs: "[]", anthropicMessageIDRewriteMode: anthropicMessageIDRewriteModeSelected, anthropicMessageIDRewriteAPIKeyAccountIDs: "[]", anthropicForceHTTP1Mode: anthropicForceHTTP1ModeSelected, anthropicForceHTTP1APIKeyAccountIDs: "[]", gatewayDebugCaptureAccountIDs: "[]", gatewayDebugCaptureGroupIDs: "[]", gatewayDebugCapturePlatforms: "[]"}
+}
+
+// GetMessagesFirstByteTimeoutSettings returns separate streaming and non-streaming /v1/messages first-byte timeout settings.
+func (s *SettingService) GetMessagesFirstByteTimeoutSettings(ctx context.Context) (streamEnabled bool, streamSeconds int, nonStreamEnabled bool, nonStreamSeconds int) {
+	result := s.getGatewayForwardingSettingsCached(ctx)
+	return result.messagesStreamFirstByteTimeoutEnabled, result.messagesStreamFirstByteTimeoutSeconds,
+		result.messagesNonStreamFirstByteTimeoutEnabled, result.messagesNonStreamFirstByteTimeoutSeconds
 }
 
 // GetGatewayForwardingSettings returns cached gateway forwarding settings.
@@ -2450,6 +2719,56 @@ func (s *SettingService) GetGatewayForwardingSettings(ctx context.Context) (fing
 // IsAnthropicCacheTTL1hInjectionEnabled 检查是否对 Anthropic OAuth/SetupToken 请求体注入 1h cache_control ttl。
 func (s *SettingService) IsAnthropicCacheTTL1hInjectionEnabled(ctx context.Context) bool {
 	return s.getGatewayForwardingSettingsCached(ctx).cacheTTL1h
+}
+
+// GetAnthropicCacheTTLInjectionSettings 返回 Anthropic cache_control ttl 注入配置。
+func (s *SettingService) GetAnthropicCacheTTLInjectionSettings(ctx context.Context) (enabled bool, target string, apiKeyAccountIDs string) {
+	result := s.getGatewayForwardingSettingsCached(ctx)
+	return result.cacheTTL1h, normalizeAnthropicCacheTTLInjectionTarget(result.cacheTTLInjectionTarget), result.cacheTTLInjectionAPIKeyAccountIDs
+}
+
+// GetAnthropicMessageIDRewriteSettings 返回 /v1/messages 响应 ID 改写配置。
+func (s *SettingService) GetAnthropicMessageIDRewriteSettings(ctx context.Context) (enabled bool, mode string, apiKeyAccountIDs string) {
+	result := s.getGatewayForwardingSettingsCached(ctx)
+	ids := strings.TrimSpace(result.anthropicMessageIDRewriteAPIKeyAccountIDs)
+	if ids == "" {
+		ids = "[]"
+	}
+	return result.anthropicMessageIDRewrite, normalizeAnthropicMessageIDRewriteMode(result.anthropicMessageIDRewriteMode), ids
+}
+
+// GetAnthropicForceHTTP1Settings 返回 Anthropic API Key 强制 HTTP/1.1 配置。
+func (s *SettingService) GetAnthropicForceHTTP1Settings(ctx context.Context) (enabled bool, mode string, apiKeyAccountIDs string) {
+	result := s.getGatewayForwardingSettingsCached(ctx)
+	ids := strings.TrimSpace(result.anthropicForceHTTP1APIKeyAccountIDs)
+	if ids == "" {
+		ids = "[]"
+	}
+	return result.anthropicForceHTTP1, normalizeAnthropicForceHTTP1Mode(result.anthropicForceHTTP1Mode), ids
+}
+
+// GetGatewayDebugCaptureSettings 返回网关调试采集配置。
+func (s *SettingService) GetGatewayDebugCaptureSettings(ctx context.Context) (enabled bool, accountIDs string, groupIDs string, platforms string) {
+	result := s.getGatewayForwardingSettingsCached(ctx)
+	accountIDs = strings.TrimSpace(result.gatewayDebugCaptureAccountIDs)
+	if accountIDs == "" {
+		accountIDs = "[]"
+	}
+	groupIDs = strings.TrimSpace(result.gatewayDebugCaptureGroupIDs)
+	if groupIDs == "" {
+		groupIDs = "[]"
+	}
+	platforms = strings.TrimSpace(result.gatewayDebugCapturePlatforms)
+	if platforms == "" {
+		platforms = "[]"
+	}
+	return result.gatewayDebugCaptureEnabled, accountIDs, groupIDs, platforms
+}
+
+// IsGatewayDebugCaptureEnabled returns only the runtime master switch. Account
+// selection is stored on each account and the legacy range fields are ignored.
+func (s *SettingService) IsGatewayDebugCaptureEnabled(ctx context.Context) bool {
+	return s.getGatewayForwardingSettingsCached(ctx).gatewayDebugCaptureEnabled
 }
 
 // IsRewriteMessageCacheControlEnabled 检查是否启用 messages cache_control 改写。
@@ -2818,6 +3137,7 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	streamTimeoutEnabled, streamTimeoutSeconds, nonStreamTimeoutEnabled, nonStreamTimeoutSeconds := s.defaultMessagesFirstByteTimeoutSettings()
 
 	// 初始化默认设置
 	defaults := map[string]string{
@@ -2966,10 +3286,26 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyMaxClaudeCodeVersion: "",
 
 		// 分组隔离（默认不允许未分组 Key 调度）
+		SettingKeyMessagesStreamFirstByteTimeoutEnabled:            strconv.FormatBool(streamTimeoutEnabled),
+		SettingKeyMessagesStreamFirstByteTimeoutSeconds:            strconv.Itoa(streamTimeoutSeconds),
+		SettingKeyMessagesNonStreamFirstByteTimeoutEnabled:         strconv.FormatBool(nonStreamTimeoutEnabled),
+		SettingKeyMessagesNonStreamFirstByteTimeoutSeconds:         strconv.Itoa(nonStreamTimeoutSeconds),
 		SettingKeyAllowUngroupedKeyScheduling:                      "false",
 		SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs: "[]",
 		SettingKeyEnableAnthropicCacheTTL1hInjection:               "false",
+		SettingKeyAnthropicCacheTTLInjectionTarget:                 cacheTTLTarget1h,
+		SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs:       "[]",
+		SettingKeyEnableAnthropicMessageIDRewrite:                  "false",
+		SettingKeyAnthropicMessageIDRewriteMode:                    anthropicMessageIDRewriteModeSelected,
+		SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs:        "[]",
+		SettingKeyEnableAnthropicForceHTTP1:                        "false",
+		SettingKeyAnthropicForceHTTP1Mode:                          anthropicForceHTTP1ModeSelected,
+		SettingKeyAnthropicForceHTTP1APIKeyAccountIDs:              "[]",
 		SettingKeyRewriteMessageCacheControl:                       strconv.FormatBool(s.defaultRewriteMessageCacheControl()),
+		SettingKeyGatewayDebugCaptureEnabled:                       "false",
+		SettingKeyGatewayDebugCaptureAccountIDs:                    "[]",
+		SettingKeyGatewayDebugCaptureGroupIDs:                      "[]",
+		SettingKeyGatewayDebugCapturePlatforms:                     "[]",
 		SettingKeyAntigravityUserAgentVersion:                      "",
 		SettingKeyOpenAICodexUserAgent:                             "",
 		SettingKeyOAuthAccountHeaderRules:                          "[]",
@@ -3485,6 +3821,10 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 
 	// Gateway forwarding behavior (defaults: fingerprint=true, metadata_passthrough=false,
 	// cch_signing=false, claude_oauth_system_prompt_injection=true)
+	result.MessagesStreamFirstByteTimeoutEnabled,
+		result.MessagesStreamFirstByteTimeoutSeconds,
+		result.MessagesNonStreamFirstByteTimeoutEnabled,
+		result.MessagesNonStreamFirstByteTimeoutSeconds = s.resolveMessagesFirstByteTimeoutSettings(settings)
 	if v, ok := settings[SettingKeyEnableFingerprintUnification]; ok && v != "" {
 		result.EnableFingerprintUnification = v == "true"
 	} else {
@@ -3501,6 +3841,23 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.ClaudeOAuthSystemPromptBlocks = settings[SettingKeyClaudeOAuthSystemPromptBlocks]
 	result.ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs = settings[SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs]
 	result.EnableAnthropicCacheTTL1hInjection = settings[SettingKeyEnableAnthropicCacheTTL1hInjection] == "true"
+	result.AnthropicCacheTTLInjectionTarget = normalizeAnthropicCacheTTLInjectionTarget(settings[SettingKeyAnthropicCacheTTLInjectionTarget])
+	result.AnthropicCacheTTLInjectionAPIKeyAccountIDs = strings.TrimSpace(settings[SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs])
+	if result.AnthropicCacheTTLInjectionAPIKeyAccountIDs == "" {
+		result.AnthropicCacheTTLInjectionAPIKeyAccountIDs = "[]"
+	}
+	result.EnableAnthropicMessageIDRewrite = settings[SettingKeyEnableAnthropicMessageIDRewrite] == "true"
+	result.AnthropicMessageIDRewriteMode = normalizeAnthropicMessageIDRewriteMode(settings[SettingKeyAnthropicMessageIDRewriteMode])
+	result.AnthropicMessageIDRewriteAPIKeyAccountIDs = strings.TrimSpace(settings[SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs])
+	if result.AnthropicMessageIDRewriteAPIKeyAccountIDs == "" {
+		result.AnthropicMessageIDRewriteAPIKeyAccountIDs = "[]"
+	}
+	result.EnableAnthropicForceHTTP1 = settings[SettingKeyEnableAnthropicForceHTTP1] == "true"
+	result.AnthropicForceHTTP1Mode = normalizeAnthropicForceHTTP1Mode(settings[SettingKeyAnthropicForceHTTP1Mode])
+	result.AnthropicForceHTTP1APIKeyAccountIDs = strings.TrimSpace(settings[SettingKeyAnthropicForceHTTP1APIKeyAccountIDs])
+	if result.AnthropicForceHTTP1APIKeyAccountIDs == "" {
+		result.AnthropicForceHTTP1APIKeyAccountIDs = "[]"
+	}
 	if v, ok := settings[SettingKeyRewriteMessageCacheControl]; ok && v != "" {
 		result.RewriteMessageCacheControl = v == "true"
 	} else {
@@ -3514,6 +3871,19 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.ResponseSSEDeleteFields = settings[SettingKeyResponseSSEDeleteFields]
 	result.ResponseBodyReplaceRules = settings[SettingKeyResponseBodyReplaceRules]
 	result.ResponseSSEReplaceRules = settings[SettingKeyResponseSSEReplaceRules]
+	result.GatewayDebugCaptureEnabled = settings[SettingKeyGatewayDebugCaptureEnabled] == "true"
+	result.GatewayDebugCaptureAccountIDs = strings.TrimSpace(settings[SettingKeyGatewayDebugCaptureAccountIDs])
+	if result.GatewayDebugCaptureAccountIDs == "" {
+		result.GatewayDebugCaptureAccountIDs = "[]"
+	}
+	result.GatewayDebugCaptureGroupIDs = strings.TrimSpace(settings[SettingKeyGatewayDebugCaptureGroupIDs])
+	if result.GatewayDebugCaptureGroupIDs == "" {
+		result.GatewayDebugCaptureGroupIDs = "[]"
+	}
+	result.GatewayDebugCapturePlatforms = strings.TrimSpace(settings[SettingKeyGatewayDebugCapturePlatforms])
+	if result.GatewayDebugCapturePlatforms == "" {
+		result.GatewayDebugCapturePlatforms = "[]"
+	}
 
 	// Web search emulation: quick enabled check from the JSON config
 	if raw := settings[SettingKeyWebSearchEmulationConfig]; raw != "" {

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tidwall/gjson"
 )
 
 // swapMonitorHTTPClient 临时替换 monitorHTTPClient 为不带 SSRF 校验的普通 client，
@@ -311,6 +313,82 @@ func TestRunCheckForModel_MergeMode_UserFieldsWinButDenyListProtects(t *testing.
 	}
 	// Content-Length 黑名单：会被 net/http 自动重算，但不应由用户的 "999" 决定。
 	// 我们无法直接断言丢弃（http.Client 总会填上），只断言请求成功即可。
+}
+
+func TestBuildRequestBody_MergeMode_SupportsDeletingNestedClaudeField(t *testing.T) {
+	adapter := providerAdapter{
+		buildBody: func(model, prompt string) ([]byte, error) {
+			return json.Marshal(map[string]any{
+				"model":      model,
+				"messages":   []map[string]string{{"role": "user", "content": prompt}},
+				"max_tokens": monitorChallengeMaxTokens,
+				"output_config": map[string]any{
+					"effort": "high",
+					"format": "json_schema",
+				},
+			})
+		},
+	}
+
+	body, err := buildRequestBody(adapter, MonitorProviderAnthropic, "", "claude-x", "hi", &CheckOptions{
+		BodyOverrideMode: MonitorBodyOverrideModeMerge,
+		BodyOverride: map[string]any{
+			"output_config.format": nil,
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildRequestBody returned error: %v", err)
+	}
+
+	if got := gjson.GetBytes(body, "output_config.effort").String(); got != "high" {
+		t.Fatalf("expected output_config.effort to remain high, got %q", got)
+	}
+	if gjson.GetBytes(body, "output_config.format").Exists() {
+		t.Fatalf("expected output_config.format to be deleted, got body=%s", string(body))
+	}
+}
+
+func TestBuildRequestBody_MergeMode_SupportsNullDeletePatchObject(t *testing.T) {
+	adapter := providerAdapter{
+		buildBody: func(model, prompt string) ([]byte, error) {
+			return json.Marshal(map[string]any{
+				"model":      model,
+				"messages":   []map[string]string{{"role": "user", "content": prompt}},
+				"max_tokens": monitorChallengeMaxTokens,
+				"output_config": map[string]any{
+					"effort": "medium",
+					"format": "json_schema",
+				},
+				"thinking": map[string]any{
+					"type": "enabled",
+				},
+			})
+		},
+	}
+
+	body, err := buildRequestBody(adapter, MonitorProviderAnthropic, "", "claude-x", "hi", &CheckOptions{
+		BodyOverrideMode: MonitorBodyOverrideModeMerge,
+		BodyOverride: map[string]any{
+			"thinking": nil,
+			"output_config": map[string]any{
+				"format": nil,
+				"effort": "high",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("buildRequestBody returned error: %v", err)
+	}
+
+	if gjson.GetBytes(body, "thinking").Exists() {
+		t.Fatalf("expected top-level thinking to be deleted, got body=%s", string(body))
+	}
+	if got := gjson.GetBytes(body, "output_config.effort").String(); got != "high" {
+		t.Fatalf("expected output_config.effort to become high, got %q", got)
+	}
+	if gjson.GetBytes(body, "output_config.format").Exists() {
+		t.Fatalf("expected output_config.format to be deleted, got body=%s", string(body))
+	}
 }
 
 func TestRunCheckForModel_ReplaceMode_FullBodyUsedAndChallengeSkipped(t *testing.T) {

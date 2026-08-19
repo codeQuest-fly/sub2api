@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -245,6 +246,13 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		if channelMapping.Mapped {
 			forwardBody = h.gatewayService.ReplaceModelInBody(body, channelMapping.MappedModel)
 		}
+		debugSession, debugOriginalWriter := h.beginDebugCapture(c, apiKey, account, GetInboundEndpoint(c), reqModel, reqStream, forwardBody)
+		finishDebugCapture := func(captureErr error) {
+			if debugSession != nil {
+				finishGatewayDebugCapture(c, debugSession, debugOriginalWriter, captureErr)
+				debugSession = nil
+			}
+		}
 		var result *service.ForwardResult
 		if account.Platform == service.PlatformGemini {
 			if h.geminiCompatService == nil {
@@ -252,6 +260,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				if accountReleaseFunc != nil {
 					accountReleaseFunc()
 				}
+				finishDebugCapture(fmt.Errorf("gemini compatibility service is not configured"))
 				return
 			}
 			result, err = h.geminiCompatService.ForwardAsChatCompletions(c.Request.Context(), c, account, forwardBody)
@@ -268,16 +277,20 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			if errors.As(err, &failoverErr) {
 				if c.Writer.Size() != writerSizeBeforeForward {
 					h.handleCCFailoverExhausted(c, failoverErr, true)
+					finishDebugCapture(err)
 					return
 				}
 				action := fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, failoverErr)
 				switch action {
 				case FailoverContinue:
+					finishDebugCapture(err)
 					continue
 				case FailoverExhausted:
 					h.handleCCFailoverExhausted(c, fs.LastFailoverErr, streamStarted)
+					finishDebugCapture(err)
 					return
 				case FailoverCanceled:
+					finishDebugCapture(err)
 					return
 				}
 			}
@@ -286,6 +299,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			if !upstreamErrorAlreadyCommunicated {
 				wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
 			}
+			finishDebugCapture(err)
 			reqLog.Error("gateway.cc.forward_failed",
 				zap.Int64("account_id", account.ID),
 				zap.Bool("fallback_error_response_written", wroteFallback),
@@ -294,6 +308,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			)
 			return
 		}
+		finishDebugCapture(nil)
 
 		// 6. Record usage
 		userAgent := c.GetHeader("User-Agent")

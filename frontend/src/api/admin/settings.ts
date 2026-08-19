@@ -566,6 +566,10 @@ export interface SystemSettings {
   allow_ungrouped_key_scheduling: boolean;
 
   // Gateway forwarding behavior
+  messages_stream_first_byte_timeout_enabled: boolean;
+  messages_stream_first_byte_timeout_seconds: number;
+  messages_non_stream_first_byte_timeout_enabled: boolean;
+  messages_non_stream_first_byte_timeout_seconds: number;
   enable_fingerprint_unification: boolean;
   enable_metadata_passthrough: boolean;
   enable_cch_signing: boolean;
@@ -574,6 +578,15 @@ export interface SystemSettings {
   claude_oauth_system_prompt_blocks: string;
   claude_oauth_system_prompt_injection_api_key_account_ids: string;
   enable_anthropic_cache_ttl_1h_injection: boolean;
+  anthropic_cache_ttl_injection_target: "5m" | "1h" | string;
+  anthropic_cache_ttl_injection_api_key_account_ids: string;
+  enable_anthropic_message_id_rewrite: boolean;
+  anthropic_message_id_rewrite_mode: "selected" | "all" | string;
+  anthropic_message_id_rewrite_api_key_account_ids: string;
+  enable_anthropic_force_http1: boolean;
+  anthropic_force_http1_mode: "selected" | "all" | string;
+  anthropic_force_http1_api_key_account_ids: string;
+  gateway_debug_capture_enabled: boolean;
   rewrite_message_cache_control: boolean;
   antigravity_user_agent_version: string;
   openai_codex_user_agent: string;
@@ -811,6 +824,10 @@ export interface UpdateSettingsRequest {
   min_claude_code_version?: string;
   max_claude_code_version?: string;
   allow_ungrouped_key_scheduling?: boolean;
+  messages_stream_first_byte_timeout_enabled?: boolean;
+  messages_stream_first_byte_timeout_seconds?: number;
+  messages_non_stream_first_byte_timeout_enabled?: boolean;
+  messages_non_stream_first_byte_timeout_seconds?: number;
   enable_fingerprint_unification?: boolean;
   enable_metadata_passthrough?: boolean;
   enable_cch_signing?: boolean;
@@ -819,6 +836,15 @@ export interface UpdateSettingsRequest {
   claude_oauth_system_prompt_blocks?: string;
   claude_oauth_system_prompt_injection_api_key_account_ids?: string;
   enable_anthropic_cache_ttl_1h_injection?: boolean;
+  anthropic_cache_ttl_injection_target?: "5m" | "1h" | string;
+  anthropic_cache_ttl_injection_api_key_account_ids?: string;
+  enable_anthropic_message_id_rewrite?: boolean;
+  anthropic_message_id_rewrite_mode?: "selected" | "all" | string;
+  anthropic_message_id_rewrite_api_key_account_ids?: string;
+  enable_anthropic_force_http1?: boolean;
+  anthropic_force_http1_mode?: "selected" | "all" | string;
+  anthropic_force_http1_api_key_account_ids?: string;
+  gateway_debug_capture_enabled?: boolean;
   rewrite_message_cache_control?: boolean;
   antigravity_user_agent_version?: string;
   openai_codex_user_agent?: string;
@@ -1361,6 +1387,102 @@ export async function resetWebSearchUsage(payload: {
   );
 }
 
+export interface GatewayDebugCaptureSummary {
+  id: string;
+  started_at: string;
+  finished_at?: string | null;
+  duration_ms?: number;
+  attempt: number;
+  method?: string;
+  upstream_url?: string;
+  path?: string;
+  endpoint?: string;
+  model?: string;
+  stream: boolean;
+  platform?: string;
+  account_type?: string;
+  account_id?: number;
+  account_name?: string;
+  api_key_id?: number;
+  api_key_name?: string;
+  user_id?: number;
+  group_id?: number | null;
+  status?: number;
+  capture_state: "in_progress" | "complete" | "partial" | "truncated" | string;
+  request_bytes: number;
+  request_captured_bytes: number;
+  response_bytes: number;
+  response_captured_bytes: number;
+  request_truncated: boolean;
+  response_truncated: boolean;
+  request_id?: string;
+  client_request_id?: string;
+  error?: string;
+}
+
+export interface GatewayDebugCaptureMeta extends GatewayDebugCaptureSummary {
+  request_file: string;
+  response_file: string;
+  meta_file: string;
+  request_headers?: Record<string, string>;
+  response_headers?: Record<string, string>;
+  request_complete: boolean;
+  response_complete: boolean;
+  request_content_type?: string;
+  response_content_type?: string;
+}
+
+export async function listGatewayDebugCaptures(
+  limit = 50,
+  accountId?: number,
+): Promise<{ items: GatewayDebugCaptureSummary[] }> {
+  const { data } = await apiClient.get<{ items: GatewayDebugCaptureSummary[] }>(
+    "/admin/gateway-debug/captures",
+    { params: { limit, account_id: accountId } },
+  );
+  return data;
+}
+
+export async function deleteGatewayDebugCapture(id: string): Promise<void> {
+  await apiClient.delete(
+    `/admin/gateway-debug/captures/${encodeURIComponent(id)}`,
+  );
+}
+
+export async function getGatewayDebugCaptureMeta(
+  id: string,
+): Promise<GatewayDebugCaptureMeta> {
+  const { data } = await apiClient.get<GatewayDebugCaptureMeta>(
+    `/admin/gateway-debug/captures/${encodeURIComponent(id)}/meta`,
+  );
+  return data;
+}
+
+export async function getGatewayDebugCaptureBody(
+  id: string,
+  kind: "request" | "response",
+): Promise<string> {
+  const { data } = await apiClient.get<string>(
+    `/admin/gateway-debug/captures/${encodeURIComponent(id)}/${kind}`,
+    {
+      responseType: "text",
+      transformResponse: [(value) => value],
+    },
+  );
+  return data;
+}
+
+export function gatewayDebugCaptureBodyURL(
+  id: string,
+  kind: "request" | "response",
+): string {
+  const baseURL =
+    apiClient.defaults.baseURL && apiClient.defaults.baseURL !== "/"
+      ? String(apiClient.defaults.baseURL).replace(/\/+$/, "")
+      : "";
+  return `${baseURL}/admin/gateway-debug/captures/${encodeURIComponent(id)}/${kind}`;
+}
+
 export const settingsAPI = {
   getSettings,
   updateSettings,
@@ -1388,6 +1510,11 @@ export const settingsAPI = {
   updateWebSearchEmulationConfig,
   testWebSearchEmulation,
   resetWebSearchUsage,
+  listGatewayDebugCaptures,
+  getGatewayDebugCaptureMeta,
+  getGatewayDebugCaptureBody,
+  deleteGatewayDebugCapture,
+  gatewayDebugCaptureBodyURL,
 };
 
 export default settingsAPI;

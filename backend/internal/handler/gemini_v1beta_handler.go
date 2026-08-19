@@ -477,6 +477,13 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 		if fs.SwitchCount > 0 {
 			requestCtx = service.WithAccountSwitchCount(requestCtx, fs.SwitchCount, h.metadataBridgeEnabled())
 		}
+		debugSession, debugOriginalWriter := h.beginDebugCapture(c, apiKey, account, GetInboundEndpoint(c), modelName, stream, body)
+		finishDebugCapture := func(captureErr error) {
+			if debugSession != nil {
+				finishGatewayDebugCapture(c, debugSession, debugOriginalWriter, captureErr)
+				debugSession = nil
+			}
+		}
 		sessionGroupID := derefGroupID(apiKey.GroupID)
 		if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 			result, err = h.antigravityGatewayService.ForwardGemini(
@@ -502,18 +509,23 @@ func (h *GatewayHandler) GeminiV1BetaModels(c *gin.Context) {
 				failoverAction := fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, failoverErr)
 				switch failoverAction {
 				case FailoverContinue:
+					finishDebugCapture(err)
 					continue
 				case FailoverExhausted:
 					h.handleGeminiFailoverExhausted(c, fs.LastFailoverErr)
+					finishDebugCapture(err)
 					return
 				case FailoverCanceled:
+					finishDebugCapture(err)
 					return
 				}
 			}
 			// ForwardNative already wrote the response
 			reqLog.Error("gemini.forward_failed", zap.Int64("account_id", account.ID), zap.Error(err))
+			finishDebugCapture(err)
 			return
 		}
+		finishDebugCapture(nil)
 
 		// 捕获请求信息（用于异步记录，避免在 goroutine 中访问 gin.Context）
 		userAgent := c.GetHeader("User-Agent")

@@ -38,6 +38,7 @@ type OpenAIGatewayHandler struct {
 	imageLimiter             *imageConcurrencyLimiter
 	maxAccountSwitches       int
 	cfg                      *config.Config
+	debugCaptureService      *service.GatewayDebugCaptureService
 }
 
 func resolveOpenAIMessagesDispatchMappedModel(apiKey *service.APIKey, requestedModel string) string {
@@ -106,6 +107,7 @@ func NewOpenAIGatewayHandler(
 	errorPassthroughService *service.ErrorPassthroughService,
 	contentModerationService *service.ContentModerationService,
 	cfg *config.Config,
+	debugCaptureService *service.GatewayDebugCaptureService,
 ) *OpenAIGatewayHandler {
 	pingInterval := time.Duration(0)
 	maxAccountSwitches := 3
@@ -126,6 +128,7 @@ func NewOpenAIGatewayHandler(
 		imageLimiter:             &imageConcurrencyLimiter{},
 		maxAccountSwitches:       maxAccountSwitches,
 		cfg:                      cfg,
+		debugCaptureService:      debugCaptureService,
 	}
 }
 
@@ -379,6 +382,13 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
 		forwardStart := time.Now()
 		writerSizeBeforeForward := c.Writer.Size()
+		debugSession, debugOriginalWriter := h.beginDebugCapture(c, apiKey, account, GetInboundEndpoint(c), reqModel, reqStream, forwardBody)
+		finishDebugCapture := func(captureErr error) {
+			if debugSession != nil {
+				finishGatewayDebugCapture(c, debugSession, debugOriginalWriter, captureErr)
+				debugSession = nil
+			}
+		}
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			defer func() {
 				if accountReleaseFunc != nil {
@@ -409,6 +419,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				if errors.As(err, &failoverErr) {
 					if c.Writer.Size() != writerSizeBeforeForward {
 						h.handleFailoverExhausted(c, failoverErr, true)
+						finishDebugCapture(err)
 						return
 					}
 					h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil)
@@ -425,9 +436,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 							)
 							select {
 							case <-c.Request.Context().Done():
+								finishDebugCapture(err)
 								return
 							case <-time.After(sameAccountRetryDelay):
 							}
+							finishDebugCapture(err)
 							continue
 						}
 					}
@@ -436,11 +449,13 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					lastFailoverErr = failoverErr
 					if switchCount >= maxAccountSwitches {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
+						finishDebugCapture(err)
 						return
 					}
 					switchCount++
 					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
+						finishDebugCapture(err)
 						return
 					}
 					reqLog.Warn("openai.upstream_failover_switching",
@@ -449,6 +464,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 						zap.Int("switch_count", switchCount),
 						zap.Int("max_switches", maxAccountSwitches),
 					)
+					finishDebugCapture(err)
 					continue
 				}
 				h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil)
@@ -457,6 +473,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				if !upstreamErrorAlreadyCommunicated {
 					wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
 				}
+				finishDebugCapture(err)
 				fields := []zap.Field{
 					zap.Int64("account_id", account.ID),
 					zap.Bool("fallback_error_response_written", wroteFallback),
@@ -667,6 +684,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	routingModel := service.NormalizeOpenAICompatRequestedModel(reqModel)
 	preferredMappedModel := resolveOpenAIMessagesDispatchMappedModel(apiKey, reqModel)
 	reqStream := gjson.GetBytes(body, "stream").Bool()
+	c.Request = c.Request.WithContext(service.ApplyMessagesFirstByteTimeout(c.Request.Context(), reqStream))
 
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 
@@ -781,6 +799,13 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		// 应用渠道模型映射到请求体
 		forwardBody := mappedBodyForMessages(channelMappingMsg.Mapped, channelMappingMsg.MappedModel)
 		writerSizeBeforeForward := c.Writer.Size()
+		debugSession, debugOriginalWriter := h.beginDebugCapture(c, apiKey, account, GetInboundEndpoint(c), reqModel, reqStream, forwardBody)
+		finishDebugCapture := func(captureErr error) {
+			if debugSession != nil {
+				finishGatewayDebugCapture(c, debugSession, debugOriginalWriter, captureErr)
+				debugSession = nil
+			}
+		}
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			defer func() {
 				if accountReleaseFunc != nil {
@@ -801,6 +826,16 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			service.SetOpsLatencyMs(c, service.OpsTimeToFirstTokenMsKey, int64(*result.FirstTokenMs))
 		}
 		if err != nil {
+			if service.IsUpstreamFirstByteTimeout(err) {
+				message := err.Error()
+				service.SetOpsUpstreamError(c, http.StatusGatewayTimeout, message, "")
+				h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil)
+				if !service.IsResponseCommitted(c) {
+					h.anthropicStreamingAwareError(c, http.StatusGatewayTimeout, "timeout_error", message, streamStarted || c.Writer.Written())
+				}
+				finishDebugCapture(err)
+				return
+			}
 			if result != nil && result.ImageCount > 0 {
 				reqLog.Warn("openai_messages.forward_partial_error_with_image_result",
 					zap.Int64("account_id", account.ID),
@@ -812,6 +847,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 				if errors.As(err, &failoverErr) {
 					if c.Writer.Size() != writerSizeBeforeForward {
 						h.handleAnthropicFailoverExhausted(c, failoverErr, true)
+						finishDebugCapture(err)
 						return
 					}
 					h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil)
@@ -828,9 +864,11 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 							)
 							select {
 							case <-c.Request.Context().Done():
+								finishDebugCapture(err)
 								return
 							case <-time.After(sameAccountRetryDelay):
 							}
+							finishDebugCapture(err)
 							continue
 						}
 					}
@@ -839,11 +877,13 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					lastFailoverErr = failoverErr
 					if switchCount >= maxAccountSwitches {
 						h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
+						finishDebugCapture(err)
 						return
 					}
 					switchCount++
 					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount) {
 						h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
+						finishDebugCapture(err)
 						return
 					}
 					reqLog.Warn("openai_messages.upstream_failover_switching",
@@ -852,6 +892,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 						zap.Int("switch_count", switchCount),
 						zap.Int("max_switches", maxAccountSwitches),
 					)
+					finishDebugCapture(err)
 					continue
 				}
 				if result != nil && result.ClientDisconnect {
@@ -859,10 +900,12 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 						zap.Int64("account_id", account.ID),
 						zap.Error(err),
 					)
+					finishDebugCapture(err)
 					return
 				}
 				h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, false, nil)
 				wroteFallback := h.ensureAnthropicErrorResponse(c, streamStarted)
+				finishDebugCapture(err)
 				reqLog.Warn("openai_messages.forward_failed",
 					zap.Int64("account_id", account.ID),
 					zap.Bool("fallback_error_response_written", wroteFallback),
@@ -876,6 +919,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		} else {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, true, nil)
 		}
+		finishDebugCapture(nil)
 
 		userAgent := c.GetHeader("User-Agent")
 		clientIP := ip.GetClientIP(c)

@@ -16,6 +16,10 @@ const {
   getStreamTimeoutSettings,
   getRectifierSettings,
   getBetaPolicySettings,
+  listGatewayDebugCaptures,
+  getGatewayDebugCaptureMeta,
+  getGatewayDebugCaptureBody,
+  deleteGatewayDebugCapture,
   getGroups,
   listProxies,
   getProviders,
@@ -40,6 +44,10 @@ const {
   getStreamTimeoutSettings: vi.fn(),
   getRectifierSettings: vi.fn(),
   getBetaPolicySettings: vi.fn(),
+  listGatewayDebugCaptures: vi.fn(),
+  getGatewayDebugCaptureMeta: vi.fn(),
+  getGatewayDebugCaptureBody: vi.fn(),
+  deleteGatewayDebugCapture: vi.fn(),
   getGroups: vi.fn(),
   listProxies: vi.fn(),
   getProviders: vi.fn(),
@@ -70,6 +78,10 @@ vi.mock("@/api", () => ({
       getStreamTimeoutSettings,
       getRectifierSettings,
       getBetaPolicySettings,
+      listGatewayDebugCaptures,
+      getGatewayDebugCaptureMeta,
+      getGatewayDebugCaptureBody,
+      deleteGatewayDebugCapture,
     },
     groups: {
       getAll: getGroups,
@@ -384,6 +396,10 @@ const baseSettingsResponse = {
   max_claude_code_version: "",
   allow_ungrouped_key_scheduling: false,
   enable_fingerprint_unification: true,
+  messages_stream_first_byte_timeout_enabled: false,
+  messages_stream_first_byte_timeout_seconds: 0,
+  messages_non_stream_first_byte_timeout_enabled: false,
+  messages_non_stream_first_byte_timeout_seconds: 0,
   enable_metadata_passthrough: false,
   enable_cch_signing: false,
   enable_claude_oauth_system_prompt_injection: true,
@@ -391,6 +407,15 @@ const baseSettingsResponse = {
   claude_oauth_system_prompt_blocks: "",
   claude_oauth_system_prompt_injection_api_key_account_ids: "[]",
   enable_anthropic_cache_ttl_1h_injection: false,
+  anthropic_cache_ttl_injection_target: "1h",
+  anthropic_cache_ttl_injection_api_key_account_ids: "[]",
+  enable_anthropic_message_id_rewrite: false,
+  anthropic_message_id_rewrite_mode: "selected",
+  anthropic_message_id_rewrite_api_key_account_ids: "[]",
+  enable_anthropic_force_http1: false,
+  anthropic_force_http1_mode: "selected",
+  anthropic_force_http1_api_key_account_ids: "[]",
+  gateway_debug_capture_enabled: false,
   rewrite_message_cache_control: false,
   antigravity_user_agent_version: "",
   openai_codex_user_agent: "",
@@ -485,6 +510,15 @@ async function openUsersTab(wrapper: ReturnType<typeof mountView>) {
   await flushPromises();
 }
 
+async function openGatewayTab(wrapper: ReturnType<typeof mountView>) {
+  const button = wrapper
+    .findAll("button")
+    .find((node) => node.text().includes("admin.settings.tabs.gateway"));
+  expect(button).toBeDefined();
+  await button?.trigger("click");
+  await flushPromises();
+}
+
 describe("admin SettingsView payment visible method controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
@@ -498,6 +532,10 @@ describe("admin SettingsView payment visible method controls", () => {
     getStreamTimeoutSettings.mockReset();
     getRectifierSettings.mockReset();
     getBetaPolicySettings.mockReset();
+    listGatewayDebugCaptures.mockReset();
+    getGatewayDebugCaptureMeta.mockReset();
+    getGatewayDebugCaptureBody.mockReset();
+    deleteGatewayDebugCapture.mockReset();
     getGroups.mockReset();
     listProxies.mockReset();
     getProviders.mockReset();
@@ -557,6 +595,12 @@ describe("admin SettingsView payment visible method controls", () => {
     getBetaPolicySettings.mockResolvedValue({
       rules: [],
     });
+    listGatewayDebugCaptures.mockResolvedValue({
+      items: [],
+    });
+    getGatewayDebugCaptureMeta.mockResolvedValue({});
+    getGatewayDebugCaptureBody.mockResolvedValue("{}");
+    deleteGatewayDebugCapture.mockResolvedValue(undefined);
     getGroups.mockResolvedValue([]);
     listProxies.mockResolvedValue({
       items: [],
@@ -618,10 +662,113 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(payload).not.toHaveProperty("payment_visible_method_wxpay_enabled");
   });
 
+  it("submits separate streaming and non-streaming first-byte timeout settings", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      messages_stream_first_byte_timeout_enabled: true,
+      messages_stream_first_byte_timeout_seconds: 7,
+      messages_non_stream_first_byte_timeout_enabled: true,
+      messages_non_stream_first_byte_timeout_seconds: 11,
+    });
+
+    const wrapper = mountView();
+
+    await flushPromises();
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages_stream_first_byte_timeout_enabled: true,
+        messages_stream_first_byte_timeout_seconds: 7,
+        messages_non_stream_first_byte_timeout_enabled: true,
+        messages_non_stream_first_byte_timeout_seconds: 11,
+      }),
+    );
+  });
+
+  it("loads debug capture bodies, headers, and deletes a capture", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      gateway_debug_capture_enabled: true,
+    });
+    const capture = {
+      id: "capture-1",
+      started_at: "2026-07-18T00:00:00Z",
+      attempt: 1,
+      stream: true,
+      platform: "anthropic",
+      account_id: 3,
+      account_name: "debug-account",
+      status: 200,
+      capture_state: "complete",
+      request_bytes: 2,
+      request_captured_bytes: 2,
+      response_bytes: 4,
+      response_captured_bytes: 4,
+      request_truncated: false,
+      response_truncated: false,
+    };
+    listGatewayDebugCaptures.mockResolvedValueOnce({ items: [capture] });
+    getGatewayDebugCaptureBody.mockResolvedValueOnce("data: ok\n\n");
+    getGatewayDebugCaptureMeta.mockResolvedValue({
+      ...capture,
+      request_headers: { Authorization: "[redacted]" },
+      response_headers: { "Content-Type": "text/event-stream" },
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    const wrapper = mountView();
+    await flushPromises();
+    await openGatewayTab(wrapper);
+    const refresh = wrapper.findAll("button").find((node) => node.text().includes("common.refresh"));
+    await refresh?.trigger("click");
+    await flushPromises();
+    const request = wrapper.findAll("button").find((node) =>
+      node.text().includes("gatewayDebugRequest"),
+    );
+    await request?.trigger("click");
+    await flushPromises();
+    expect(getGatewayDebugCaptureBody).toHaveBeenCalledWith("capture-1", "request");
+
+    const headers = wrapper.findAll("button").find((node) =>
+      node.text().includes("gatewayDebugRequestHeaders"),
+    );
+    await headers?.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("[redacted]");
+
+    const deleteButton = wrapper.find('button[title="common.delete"]');
+    await deleteButton.trigger("click");
+    await flushPromises();
+    expect(deleteGatewayDebugCapture).toHaveBeenCalledWith("capture-1");
+    confirmSpy.mockRestore();
+  });
+
+  it("requires a positive timeout when streaming first-byte timeout is enabled", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      messages_stream_first_byte_timeout_enabled: true,
+      messages_stream_first_byte_timeout_seconds: 0,
+    });
+
+    const wrapper = mountView();
+
+    await flushPromises();
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(showError).toHaveBeenCalledWith(
+      "admin.settings.gatewayForwarding.streamFirstByteTimeoutRequired",
+    );
+    expect(updateSettings).not.toHaveBeenCalled();
+  });
+
   it("submits Anthropic cache TTL injection gateway setting", async () => {
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,
       enable_anthropic_cache_ttl_1h_injection: true,
+      anthropic_cache_ttl_injection_target: "5m",
     });
 
     const wrapper = mountView();
@@ -634,6 +781,223 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         enable_anthropic_cache_ttl_1h_injection: true,
+        anthropic_cache_ttl_injection_target: "5m",
+        anthropic_cache_ttl_injection_api_key_account_ids: "[]",
+      }),
+    );
+  });
+
+  it("submits selected Anthropic cache TTL API key accounts", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      enable_anthropic_cache_ttl_1h_injection: true,
+    });
+    listAccounts.mockResolvedValueOnce({
+      items: [
+        {
+          id: 201,
+          name: "anthropic-api-key-cache",
+          platform: "anthropic",
+          type: "apikey",
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    });
+
+    const wrapper = mountView();
+
+    await flushPromises();
+    await wrapper
+      .get(".anthropic-cache-ttl-apikey-account-search input")
+      .setValue("cache");
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await flushPromises();
+    const option = wrapper
+      .findAll(".anthropic-cache-ttl-apikey-account-search button")
+      .find((node) => node.text().includes("anthropic-api-key-cache"));
+    expect(option).toBeDefined();
+    await option?.trigger("click");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(listAccounts).toHaveBeenCalledWith(
+      1,
+      20,
+      {
+        platform: "anthropic",
+        type: "apikey",
+        search: "cache",
+        lite: "true",
+      },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        anthropic_cache_ttl_injection_api_key_account_ids: "[201]",
+      }),
+    );
+  });
+
+  it("submits selected Anthropic message ID rewrite API key accounts", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      enable_anthropic_message_id_rewrite: true,
+      anthropic_message_id_rewrite_mode: "selected",
+    });
+    listAccounts.mockResolvedValueOnce({
+      items: [
+        {
+          id: 202,
+          name: "anthropic-api-key-message-id",
+          platform: "anthropic",
+          type: "apikey",
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    });
+
+    const wrapper = mountView();
+
+    await flushPromises();
+    await wrapper
+      .get(".anthropic-message-id-rewrite-apikey-account-search input")
+      .setValue("message");
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await flushPromises();
+    const option = wrapper
+      .findAll(".anthropic-message-id-rewrite-apikey-account-search button")
+      .find((node) => node.text().includes("anthropic-api-key-message-id"));
+    expect(option).toBeDefined();
+    await option?.trigger("click");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(listAccounts).toHaveBeenCalledWith(
+      1,
+      20,
+      {
+        platform: "anthropic",
+        type: "apikey",
+        search: "message",
+        lite: "true",
+      },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enable_anthropic_message_id_rewrite: true,
+        anthropic_message_id_rewrite_mode: "selected",
+        anthropic_message_id_rewrite_api_key_account_ids: "[202]",
+      }),
+    );
+  });
+
+  it("submits Anthropic message ID rewrite all API key account mode", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      enable_anthropic_message_id_rewrite: true,
+      anthropic_message_id_rewrite_mode: "all",
+    });
+
+    const wrapper = mountView();
+
+    await flushPromises();
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enable_anthropic_message_id_rewrite: true,
+        anthropic_message_id_rewrite_mode: "all",
+        anthropic_message_id_rewrite_api_key_account_ids: "[]",
+      }),
+    );
+  });
+
+  it("submits selected Anthropic force HTTP/1.1 API key accounts", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      enable_anthropic_force_http1: true,
+      anthropic_force_http1_mode: "selected",
+    });
+    listAccounts.mockResolvedValueOnce({
+      items: [
+        {
+          id: 203,
+          name: "anthropic-api-key-http1",
+          platform: "anthropic",
+          type: "apikey",
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    });
+
+    const wrapper = mountView();
+
+    await flushPromises();
+    await wrapper
+      .get(".anthropic-force-http1-apikey-account-search input")
+      .setValue("http1");
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await flushPromises();
+    const option = wrapper
+      .findAll(".anthropic-force-http1-apikey-account-search button")
+      .find((node) => node.text().includes("anthropic-api-key-http1"));
+    expect(option).toBeDefined();
+    await option?.trigger("click");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(listAccounts).toHaveBeenCalledWith(
+      1,
+      20,
+      {
+        platform: "anthropic",
+        type: "apikey",
+        search: "http1",
+        lite: "true",
+      },
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enable_anthropic_force_http1: true,
+        anthropic_force_http1_mode: "selected",
+        anthropic_force_http1_api_key_account_ids: "[203]",
+      }),
+    );
+  });
+
+  it("submits Anthropic force HTTP/1.1 all API key account mode", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      enable_anthropic_force_http1: true,
+      anthropic_force_http1_mode: "all",
+    });
+
+    const wrapper = mountView();
+
+    await flushPromises();
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enable_anthropic_force_http1: true,
+        anthropic_force_http1_mode: "all",
+        anthropic_force_http1_api_key_account_ids: "[]",
       }),
     );
   });

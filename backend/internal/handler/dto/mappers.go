@@ -224,6 +224,7 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		AutoPauseOnExpired:      a.AutoPauseOnExpired,
 		CreatedAt:               a.CreatedAt,
 		UpdatedAt:               a.UpdatedAt,
+		DebugCaptureEnabled:     a.IsGatewayDebugEnabled(),
 		Schedulable:             a.Schedulable,
 		RateLimitedAt:           a.RateLimitedAt,
 		RateLimitResetAt:        a.RateLimitResetAt,
@@ -234,6 +235,14 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		SessionWindowEnd:        a.SessionWindowEnd,
 		SessionWindowStatus:     a.SessionWindowStatus,
 		GroupIDs:                a.GroupIDs,
+	}
+
+	// 提取 Anthropic 缓存 TTL 强制替换配置（OAuth/SetupToken/APIKey 账号有效）。
+	if a.IsCacheTTLOverrideEnabled() {
+		enabled := true
+		out.CacheTTLOverrideEnabled = &enabled
+		target := a.GetCacheTTLOverrideTarget()
+		out.CacheTTLOverrideTarget = &target
 	}
 
 	// 提取 5h 窗口费用控制和会话数量控制配置（仅 Anthropic OAuth/SetupToken 账号有效）
@@ -274,13 +283,6 @@ func AccountFromServiceShallow(a *service.Account) *Account {
 		if a.IsSessionIDMaskingEnabled() {
 			enabled := true
 			out.EnableSessionIDMasking = &enabled
-		}
-		// 缓存 TTL 强制替换
-		if a.IsCacheTTLOverrideEnabled() {
-			enabled := true
-			out.CacheTTLOverrideEnabled = &enabled
-			target := a.GetCacheTTLOverrideTarget()
-			out.CacheTTLOverrideTarget = &target
 		}
 		// 自定义 Base URL 中继转发
 		if a.IsCustomBaseURLEnabled() {

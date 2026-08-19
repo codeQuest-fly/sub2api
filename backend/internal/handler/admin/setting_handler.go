@@ -249,6 +249,10 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		MaxClaudeCodeVersion:                             settings.MaxClaudeCodeVersion,
 		AllowUngroupedKeyScheduling:                      settings.AllowUngroupedKeyScheduling,
 		BackendModeEnabled:                               settings.BackendModeEnabled,
+		MessagesStreamFirstByteTimeoutEnabled:            settings.MessagesStreamFirstByteTimeoutEnabled,
+		MessagesStreamFirstByteTimeoutSeconds:            settings.MessagesStreamFirstByteTimeoutSeconds,
+		MessagesNonStreamFirstByteTimeoutEnabled:         settings.MessagesNonStreamFirstByteTimeoutEnabled,
+		MessagesNonStreamFirstByteTimeoutSeconds:         settings.MessagesNonStreamFirstByteTimeoutSeconds,
 		EnableFingerprintUnification:                     settings.EnableFingerprintUnification,
 		EnableMetadataPassthrough:                        settings.EnableMetadataPassthrough,
 		EnableCCHSigning:                                 settings.EnableCCHSigning,
@@ -257,6 +261,14 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		ClaudeOAuthSystemPromptBlocks:                    settings.ClaudeOAuthSystemPromptBlocks,
 		ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs: settings.ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
 		EnableAnthropicCacheTTL1hInjection:               settings.EnableAnthropicCacheTTL1hInjection,
+		AnthropicCacheTTLInjectionTarget:                 settings.AnthropicCacheTTLInjectionTarget,
+		AnthropicCacheTTLInjectionAPIKeyAccountIDs:       settings.AnthropicCacheTTLInjectionAPIKeyAccountIDs,
+		EnableAnthropicMessageIDRewrite:                  settings.EnableAnthropicMessageIDRewrite,
+		AnthropicMessageIDRewriteMode:                    settings.AnthropicMessageIDRewriteMode,
+		AnthropicMessageIDRewriteAPIKeyAccountIDs:        settings.AnthropicMessageIDRewriteAPIKeyAccountIDs,
+		EnableAnthropicForceHTTP1:                        settings.EnableAnthropicForceHTTP1,
+		AnthropicForceHTTP1Mode:                          settings.AnthropicForceHTTP1Mode,
+		AnthropicForceHTTP1APIKeyAccountIDs:              settings.AnthropicForceHTTP1APIKeyAccountIDs,
 		RewriteMessageCacheControl:                       settings.RewriteMessageCacheControl,
 		AntigravityUserAgentVersion:                      settings.AntigravityUserAgentVersion,
 		OpenAICodexUserAgent:                             settings.OpenAICodexUserAgent,
@@ -266,6 +278,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		ResponseSSEDeleteFields:                          settings.ResponseSSEDeleteFields,
 		ResponseBodyReplaceRules:                         settings.ResponseBodyReplaceRules,
 		ResponseSSEReplaceRules:                          settings.ResponseSSEReplaceRules,
+		GatewayDebugCaptureEnabled:                       settings.GatewayDebugCaptureEnabled,
 		WebSearchEmulationEnabled:                        settings.WebSearchEmulationEnabled,
 		PaymentVisibleMethodAlipaySource:                 settings.PaymentVisibleMethodAlipaySource,
 		PaymentVisibleMethodWxpaySource:                  settings.PaymentVisibleMethodWxpaySource,
@@ -589,6 +602,10 @@ type UpdateSettingsRequest struct {
 	BackendModeEnabled bool `json:"backend_mode_enabled"`
 
 	// Gateway forwarding behavior
+	MessagesStreamFirstByteTimeoutEnabled            *bool   `json:"messages_stream_first_byte_timeout_enabled"`
+	MessagesStreamFirstByteTimeoutSeconds            *int    `json:"messages_stream_first_byte_timeout_seconds"`
+	MessagesNonStreamFirstByteTimeoutEnabled         *bool   `json:"messages_non_stream_first_byte_timeout_enabled"`
+	MessagesNonStreamFirstByteTimeoutSeconds         *int    `json:"messages_non_stream_first_byte_timeout_seconds"`
 	EnableFingerprintUnification                     *bool   `json:"enable_fingerprint_unification"`
 	EnableMetadataPassthrough                        *bool   `json:"enable_metadata_passthrough"`
 	EnableCCHSigning                                 *bool   `json:"enable_cch_signing"`
@@ -597,6 +614,14 @@ type UpdateSettingsRequest struct {
 	ClaudeOAuthSystemPromptBlocks                    *string `json:"claude_oauth_system_prompt_blocks"`
 	ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs *string `json:"claude_oauth_system_prompt_injection_api_key_account_ids"`
 	EnableAnthropicCacheTTL1hInjection               *bool   `json:"enable_anthropic_cache_ttl_1h_injection"`
+	AnthropicCacheTTLInjectionTarget                 *string `json:"anthropic_cache_ttl_injection_target"`
+	AnthropicCacheTTLInjectionAPIKeyAccountIDs       *string `json:"anthropic_cache_ttl_injection_api_key_account_ids"`
+	EnableAnthropicMessageIDRewrite                  *bool   `json:"enable_anthropic_message_id_rewrite"`
+	AnthropicMessageIDRewriteMode                    *string `json:"anthropic_message_id_rewrite_mode"`
+	AnthropicMessageIDRewriteAPIKeyAccountIDs        *string `json:"anthropic_message_id_rewrite_api_key_account_ids"`
+	EnableAnthropicForceHTTP1                        *bool   `json:"enable_anthropic_force_http1"`
+	AnthropicForceHTTP1Mode                          *string `json:"anthropic_force_http1_mode"`
+	AnthropicForceHTTP1APIKeyAccountIDs              *string `json:"anthropic_force_http1_api_key_account_ids"`
 	RewriteMessageCacheControl                       *bool   `json:"rewrite_message_cache_control"`
 	AntigravityUserAgentVersion                      *string `json:"antigravity_user_agent_version"`
 	OpenAICodexUserAgent                             *string `json:"openai_codex_user_agent"`
@@ -606,6 +631,7 @@ type UpdateSettingsRequest struct {
 	ResponseSSEDeleteFields                          *string `json:"response_sse_delete_fields"`
 	ResponseBodyReplaceRules                         *string `json:"response_body_replace_rules"`
 	ResponseSSEReplaceRules                          *string `json:"response_sse_replace_rules"`
+	GatewayDebugCaptureEnabled                       *bool   `json:"gateway_debug_capture_enabled"`
 
 	// Payment visible method routing
 	PaymentVisibleMethodAlipaySource  *string `json:"payment_visible_method_alipay_source"`
@@ -1643,6 +1669,30 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.OpsMetricsIntervalSeconds
 		}(),
+		MessagesStreamFirstByteTimeoutEnabled: func() bool {
+			if req.MessagesStreamFirstByteTimeoutEnabled != nil {
+				return *req.MessagesStreamFirstByteTimeoutEnabled
+			}
+			return previousSettings.MessagesStreamFirstByteTimeoutEnabled
+		}(),
+		MessagesStreamFirstByteTimeoutSeconds: func() int {
+			if req.MessagesStreamFirstByteTimeoutSeconds != nil {
+				return *req.MessagesStreamFirstByteTimeoutSeconds
+			}
+			return previousSettings.MessagesStreamFirstByteTimeoutSeconds
+		}(),
+		MessagesNonStreamFirstByteTimeoutEnabled: func() bool {
+			if req.MessagesNonStreamFirstByteTimeoutEnabled != nil {
+				return *req.MessagesNonStreamFirstByteTimeoutEnabled
+			}
+			return previousSettings.MessagesNonStreamFirstByteTimeoutEnabled
+		}(),
+		MessagesNonStreamFirstByteTimeoutSeconds: func() int {
+			if req.MessagesNonStreamFirstByteTimeoutSeconds != nil {
+				return *req.MessagesNonStreamFirstByteTimeoutSeconds
+			}
+			return previousSettings.MessagesNonStreamFirstByteTimeoutSeconds
+		}(),
 		EnableFingerprintUnification: func() bool {
 			if req.EnableFingerprintUnification != nil {
 				return *req.EnableFingerprintUnification
@@ -1690,6 +1740,54 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 				return *req.EnableAnthropicCacheTTL1hInjection
 			}
 			return previousSettings.EnableAnthropicCacheTTL1hInjection
+		}(),
+		AnthropicCacheTTLInjectionTarget: func() string {
+			if req.AnthropicCacheTTLInjectionTarget != nil {
+				return *req.AnthropicCacheTTLInjectionTarget
+			}
+			return previousSettings.AnthropicCacheTTLInjectionTarget
+		}(),
+		AnthropicCacheTTLInjectionAPIKeyAccountIDs: func() string {
+			if req.AnthropicCacheTTLInjectionAPIKeyAccountIDs != nil {
+				return *req.AnthropicCacheTTLInjectionAPIKeyAccountIDs
+			}
+			return previousSettings.AnthropicCacheTTLInjectionAPIKeyAccountIDs
+		}(),
+		EnableAnthropicMessageIDRewrite: func() bool {
+			if req.EnableAnthropicMessageIDRewrite != nil {
+				return *req.EnableAnthropicMessageIDRewrite
+			}
+			return previousSettings.EnableAnthropicMessageIDRewrite
+		}(),
+		AnthropicMessageIDRewriteMode: func() string {
+			if req.AnthropicMessageIDRewriteMode != nil {
+				return *req.AnthropicMessageIDRewriteMode
+			}
+			return previousSettings.AnthropicMessageIDRewriteMode
+		}(),
+		AnthropicMessageIDRewriteAPIKeyAccountIDs: func() string {
+			if req.AnthropicMessageIDRewriteAPIKeyAccountIDs != nil {
+				return *req.AnthropicMessageIDRewriteAPIKeyAccountIDs
+			}
+			return previousSettings.AnthropicMessageIDRewriteAPIKeyAccountIDs
+		}(),
+		EnableAnthropicForceHTTP1: func() bool {
+			if req.EnableAnthropicForceHTTP1 != nil {
+				return *req.EnableAnthropicForceHTTP1
+			}
+			return previousSettings.EnableAnthropicForceHTTP1
+		}(),
+		AnthropicForceHTTP1Mode: func() string {
+			if req.AnthropicForceHTTP1Mode != nil {
+				return *req.AnthropicForceHTTP1Mode
+			}
+			return previousSettings.AnthropicForceHTTP1Mode
+		}(),
+		AnthropicForceHTTP1APIKeyAccountIDs: func() string {
+			if req.AnthropicForceHTTP1APIKeyAccountIDs != nil {
+				return *req.AnthropicForceHTTP1APIKeyAccountIDs
+			}
+			return previousSettings.AnthropicForceHTTP1APIKeyAccountIDs
 		}(),
 		RewriteMessageCacheControl: func() bool {
 			if req.RewriteMessageCacheControl != nil {
@@ -1745,6 +1843,15 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			}
 			return previousSettings.ResponseSSEReplaceRules
 		}(),
+		GatewayDebugCaptureEnabled: func() bool {
+			if req.GatewayDebugCaptureEnabled != nil {
+				return *req.GatewayDebugCaptureEnabled
+			}
+			return previousSettings.GatewayDebugCaptureEnabled
+		}(),
+		GatewayDebugCaptureAccountIDs: previousSettings.GatewayDebugCaptureAccountIDs,
+		GatewayDebugCaptureGroupIDs:   previousSettings.GatewayDebugCaptureGroupIDs,
+		GatewayDebugCapturePlatforms:  previousSettings.GatewayDebugCapturePlatforms,
 		PaymentVisibleMethodAlipaySource: func() string {
 			if req.PaymentVisibleMethodAlipaySource != nil {
 				return strings.TrimSpace(*req.PaymentVisibleMethodAlipaySource)
@@ -2114,6 +2221,10 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		MaxClaudeCodeVersion:                             updatedSettings.MaxClaudeCodeVersion,
 		AllowUngroupedKeyScheduling:                      updatedSettings.AllowUngroupedKeyScheduling,
 		BackendModeEnabled:                               updatedSettings.BackendModeEnabled,
+		MessagesStreamFirstByteTimeoutEnabled:            updatedSettings.MessagesStreamFirstByteTimeoutEnabled,
+		MessagesStreamFirstByteTimeoutSeconds:            updatedSettings.MessagesStreamFirstByteTimeoutSeconds,
+		MessagesNonStreamFirstByteTimeoutEnabled:         updatedSettings.MessagesNonStreamFirstByteTimeoutEnabled,
+		MessagesNonStreamFirstByteTimeoutSeconds:         updatedSettings.MessagesNonStreamFirstByteTimeoutSeconds,
 		EnableFingerprintUnification:                     updatedSettings.EnableFingerprintUnification,
 		EnableMetadataPassthrough:                        updatedSettings.EnableMetadataPassthrough,
 		EnableCCHSigning:                                 updatedSettings.EnableCCHSigning,
@@ -2122,6 +2233,14 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		ClaudeOAuthSystemPromptBlocks:                    updatedSettings.ClaudeOAuthSystemPromptBlocks,
 		ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs: updatedSettings.ClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs,
 		EnableAnthropicCacheTTL1hInjection:               updatedSettings.EnableAnthropicCacheTTL1hInjection,
+		AnthropicCacheTTLInjectionTarget:                 updatedSettings.AnthropicCacheTTLInjectionTarget,
+		AnthropicCacheTTLInjectionAPIKeyAccountIDs:       updatedSettings.AnthropicCacheTTLInjectionAPIKeyAccountIDs,
+		EnableAnthropicMessageIDRewrite:                  updatedSettings.EnableAnthropicMessageIDRewrite,
+		AnthropicMessageIDRewriteMode:                    updatedSettings.AnthropicMessageIDRewriteMode,
+		AnthropicMessageIDRewriteAPIKeyAccountIDs:        updatedSettings.AnthropicMessageIDRewriteAPIKeyAccountIDs,
+		EnableAnthropicForceHTTP1:                        updatedSettings.EnableAnthropicForceHTTP1,
+		AnthropicForceHTTP1Mode:                          updatedSettings.AnthropicForceHTTP1Mode,
+		AnthropicForceHTTP1APIKeyAccountIDs:              updatedSettings.AnthropicForceHTTP1APIKeyAccountIDs,
 		RewriteMessageCacheControl:                       updatedSettings.RewriteMessageCacheControl,
 		AntigravityUserAgentVersion:                      updatedSettings.AntigravityUserAgentVersion,
 		OpenAICodexUserAgent:                             updatedSettings.OpenAICodexUserAgent,
@@ -2604,8 +2723,44 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.EnableAnthropicCacheTTL1hInjection != after.EnableAnthropicCacheTTL1hInjection {
 		changed = append(changed, "enable_anthropic_cache_ttl_1h_injection")
 	}
+	if before.AnthropicCacheTTLInjectionTarget != after.AnthropicCacheTTLInjectionTarget {
+		changed = append(changed, "anthropic_cache_ttl_injection_target")
+	}
+	if before.AnthropicCacheTTLInjectionAPIKeyAccountIDs != after.AnthropicCacheTTLInjectionAPIKeyAccountIDs {
+		changed = append(changed, "anthropic_cache_ttl_injection_api_key_account_ids")
+	}
+	if before.EnableAnthropicMessageIDRewrite != after.EnableAnthropicMessageIDRewrite {
+		changed = append(changed, "enable_anthropic_message_id_rewrite")
+	}
+	if before.AnthropicMessageIDRewriteMode != after.AnthropicMessageIDRewriteMode {
+		changed = append(changed, "anthropic_message_id_rewrite_mode")
+	}
+	if before.AnthropicMessageIDRewriteAPIKeyAccountIDs != after.AnthropicMessageIDRewriteAPIKeyAccountIDs {
+		changed = append(changed, "anthropic_message_id_rewrite_api_key_account_ids")
+	}
+	if before.EnableAnthropicForceHTTP1 != after.EnableAnthropicForceHTTP1 {
+		changed = append(changed, "enable_anthropic_force_http1")
+	}
+	if before.AnthropicForceHTTP1Mode != after.AnthropicForceHTTP1Mode {
+		changed = append(changed, "anthropic_force_http1_mode")
+	}
+	if before.AnthropicForceHTTP1APIKeyAccountIDs != after.AnthropicForceHTTP1APIKeyAccountIDs {
+		changed = append(changed, "anthropic_force_http1_api_key_account_ids")
+	}
 	if before.RewriteMessageCacheControl != after.RewriteMessageCacheControl {
 		changed = append(changed, "rewrite_message_cache_control")
+	}
+	if before.MessagesStreamFirstByteTimeoutEnabled != after.MessagesStreamFirstByteTimeoutEnabled {
+		changed = append(changed, "messages_stream_first_byte_timeout_enabled")
+	}
+	if before.MessagesStreamFirstByteTimeoutSeconds != after.MessagesStreamFirstByteTimeoutSeconds {
+		changed = append(changed, "messages_stream_first_byte_timeout_seconds")
+	}
+	if before.MessagesNonStreamFirstByteTimeoutEnabled != after.MessagesNonStreamFirstByteTimeoutEnabled {
+		changed = append(changed, "messages_non_stream_first_byte_timeout_enabled")
+	}
+	if before.MessagesNonStreamFirstByteTimeoutSeconds != after.MessagesNonStreamFirstByteTimeoutSeconds {
+		changed = append(changed, "messages_non_stream_first_byte_timeout_seconds")
 	}
 	if before.AntigravityUserAgentVersion != after.AntigravityUserAgentVersion {
 		changed = append(changed, "antigravity_user_agent_version")

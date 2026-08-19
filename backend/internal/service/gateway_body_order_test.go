@@ -183,6 +183,7 @@ func TestInjectAnthropicCacheControlTTL1h_OnlyUpdatesExistingEphemeralCacheContr
 func TestGatewayCacheTTLGlobalSetting_TargetResolution(t *testing.T) {
 	repo := &gatewayTTLSettingRepo{data: map[string]string{
 		SettingKeyEnableAnthropicCacheTTL1hInjection: "true",
+		SettingKeyAnthropicCacheTTLInjectionTarget:   "1h",
 	}}
 	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{})
 	svc := &GatewayService{
@@ -205,19 +206,34 @@ func TestGatewayCacheTTLGlobalSetting_TargetResolution(t *testing.T) {
 
 func TestGatewayCacheTTLGlobalSetting_RequestInjectionScope(t *testing.T) {
 	repo := &gatewayTTLSettingRepo{data: map[string]string{
-		SettingKeyEnableAnthropicCacheTTL1hInjection: "true",
+		SettingKeyEnableAnthropicCacheTTL1hInjection:         "true",
+		SettingKeyAnthropicCacheTTLInjectionTarget:           "5m",
+		SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs: `[42]`,
 	}}
 	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{})
 	svc := &GatewayService{
 		settingService: NewSettingService(repo, &config.Config{}),
 	}
 
-	require.True(t, svc.shouldInjectAnthropicCacheTTL1h(context.Background(), &Account{Platform: PlatformAnthropic, Type: AccountTypeOAuth}))
-	require.True(t, svc.shouldInjectAnthropicCacheTTL1h(context.Background(), &Account{Platform: PlatformAnthropic, Type: AccountTypeSetupToken}))
-	require.False(t, svc.shouldInjectAnthropicCacheTTL1h(context.Background(), &Account{Platform: PlatformAnthropic, Type: AccountTypeAPIKey}))
-	require.False(t, svc.shouldInjectAnthropicCacheTTL1h(context.Background(), &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}))
+	target, ok := svc.resolveAnthropicCacheTTLInjectionTarget(context.Background(), &Account{Platform: PlatformAnthropic, Type: AccountTypeOAuth})
+	require.True(t, ok)
+	require.Equal(t, cacheTTLTarget5m, target)
+
+	target, ok = svc.resolveAnthropicCacheTTLInjectionTarget(context.Background(), &Account{Platform: PlatformAnthropic, Type: AccountTypeSetupToken})
+	require.True(t, ok)
+	require.Equal(t, cacheTTLTarget5m, target)
+
+	target, ok = svc.resolveAnthropicCacheTTLInjectionTarget(context.Background(), &Account{ID: 42, Platform: PlatformAnthropic, Type: AccountTypeAPIKey})
+	require.True(t, ok)
+	require.Equal(t, cacheTTLTarget5m, target)
+
+	_, ok = svc.resolveAnthropicCacheTTLInjectionTarget(context.Background(), &Account{ID: 43, Platform: PlatformAnthropic, Type: AccountTypeAPIKey})
+	require.False(t, ok)
+	_, ok = svc.resolveAnthropicCacheTTLInjectionTarget(context.Background(), &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth})
+	require.False(t, ok)
 
 	repo.data[SettingKeyEnableAnthropicCacheTTL1hInjection] = "false"
 	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{})
-	require.False(t, svc.shouldInjectAnthropicCacheTTL1h(context.Background(), &Account{Platform: PlatformAnthropic, Type: AccountTypeOAuth}))
+	_, ok = svc.resolveAnthropicCacheTTLInjectionTarget(context.Background(), &Account{Platform: PlatformAnthropic, Type: AccountTypeOAuth})
+	require.False(t, ok)
 }

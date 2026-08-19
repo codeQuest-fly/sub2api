@@ -207,6 +207,23 @@ func TestLoadDefaultOpenAIResponseHeaderTimeoutUnlimited(t *testing.T) {
 	require.Equal(t, 0, cfg.Gateway.OpenAIResponseHeaderTimeout)
 }
 
+func TestLoadDefaultMessagesFirstByteTimeoutDisabled(t *testing.T) {
+	resetViperWithJWTSecret(t)
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, 0, cfg.Gateway.MessagesFirstByteTimeout)
+}
+
+func TestLoadMessagesFirstByteTimeoutFromEnv(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	t.Setenv("GATEWAY_MESSAGES_FIRST_BYTE_TIMEOUT", "45")
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, 45, cfg.Gateway.MessagesFirstByteTimeout)
+}
+
 func TestLoadOpenAIResponseHeaderTimeoutFromEnv(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	t.Setenv("GATEWAY_OPENAI_RESPONSE_HEADER_TIMEOUT", "1800")
@@ -1279,6 +1296,11 @@ func TestValidateConfigErrors(t *testing.T) {
 			wantErr: "gateway.response_header_timeout",
 		},
 		{
+			name:    "gateway messages first byte timeout",
+			mutate:  func(c *Config) { c.Gateway.MessagesFirstByteTimeout = -1 },
+			wantErr: "gateway.messages_first_byte_timeout",
+		},
+		{
 			name:    "gateway openai response header timeout",
 			mutate:  func(c *Config) { c.Gateway.OpenAIResponseHeaderTimeout = -1 },
 			wantErr: "gateway.openai_response_header_timeout",
@@ -1931,5 +1953,26 @@ func TestLoad_DefaultGatewayImageStreamConfig(t *testing.T) {
 	}
 	if cfg.Gateway.ImageStreamDataIntervalTimeout <= cfg.Gateway.StreamDataIntervalTimeout {
 		t.Fatalf("image stream timeout = %d, want greater than ordinary stream timeout %d", cfg.Gateway.ImageStreamDataIntervalTimeout, cfg.Gateway.StreamDataIntervalTimeout)
+	}
+}
+
+func TestLoad_DefaultGatewayDebugCaptureConfig(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error: %v", err)
+	}
+	debug := cfg.Gateway.DebugCapture
+	if debug.BaseDir != "data/gateway-debug" {
+		t.Fatalf("debug_capture.base_dir = %q", debug.BaseDir)
+	}
+	if debug.MaxBodyBytes != 64*1024*1024 {
+		t.Fatalf("debug_capture.max_body_bytes = %d", debug.MaxBodyBytes)
+	}
+	if debug.MaxTotalBytes != 1024*1024*1024 {
+		t.Fatalf("debug_capture.max_total_bytes = %d", debug.MaxTotalBytes)
+	}
+	if debug.RetentionHours != 24 || debug.CleanupIntervalMinutes != 10 {
+		t.Fatalf("debug_capture retention/cleanup = %d/%d", debug.RetentionHours, debug.CleanupIntervalMinutes)
 	}
 }

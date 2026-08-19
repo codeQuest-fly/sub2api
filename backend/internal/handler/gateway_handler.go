@@ -54,6 +54,7 @@ type GatewayHandler struct {
 	maxAccountSwitchesGemini  int
 	cfg                       *config.Config
 	settingService            *service.SettingService
+	debugCaptureService       *service.GatewayDebugCaptureService
 }
 
 // NewGatewayHandler creates a new GatewayHandler
@@ -72,6 +73,7 @@ func NewGatewayHandler(
 	userMsgQueueService *service.UserMessageQueueService,
 	cfg *config.Config,
 	settingService *service.SettingService,
+	debugCaptureService *service.GatewayDebugCaptureService,
 ) *GatewayHandler {
 	pingInterval := time.Duration(0)
 	maxAccountSwitches := 10
@@ -109,6 +111,7 @@ func NewGatewayHandler(
 		maxAccountSwitchesGemini:  maxAccountSwitchesGemini,
 		cfg:                       cfg,
 		settingService:            settingService,
+		debugCaptureService:       debugCaptureService,
 	}
 }
 
@@ -162,6 +165,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	}
 	reqModel := parsedReq.Model
 	reqStream := parsedReq.Stream
+	c.Request = c.Request.WithContext(service.ApplyMessagesFirstByteTimeout(c.Request.Context(), reqStream))
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 
 	// 解析渠道级模型映射
@@ -440,6 +444,13 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
+			debugSession, debugOriginalWriter := h.beginDebugCapture(c, apiKey, account, GetInboundEndpoint(c), reqModel, reqStream, body)
+			finishDebugCapture := func(captureErr error) {
+				if debugSession != nil {
+					finishGatewayDebugCapture(c, debugSession, debugOriginalWriter, captureErr)
+					debugSession = nil
+				}
+			}
 			if account.Platform == service.PlatformAntigravity {
 				result, err = h.antigravityGatewayService.ForwardGemini(
 					requestCtx,
@@ -459,21 +470,34 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				accountReleaseFunc()
 			}
 			if err != nil {
+				if service.IsUpstreamFirstByteTimeout(err) {
+					message := err.Error()
+					service.SetOpsUpstreamError(c, http.StatusGatewayTimeout, message, "")
+					if !service.IsResponseCommitted(c) {
+						h.handleStreamingAwareError(c, http.StatusGatewayTimeout, "timeout_error", message, streamStarted || c.Writer.Written())
+					}
+					finishDebugCapture(err)
+					return
+				}
 				var failoverErr *service.UpstreamFailoverError
 				if errors.As(err, &failoverErr) {
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
 					if c.Writer.Size() != writerSizeBeforeForward {
 						h.handleFailoverExhausted(c, failoverErr, service.PlatformGemini, true)
+						finishDebugCapture(err)
 						return
 					}
 					action := fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, failoverErr)
 					switch action {
 					case FailoverContinue:
+						finishDebugCapture(err)
 						continue
 					case FailoverExhausted:
 						h.handleFailoverExhausted(c, fs.LastFailoverErr, service.PlatformGemini, streamStarted)
+						finishDebugCapture(err)
 						return
 					case FailoverCanceled:
+						finishDebugCapture(err)
 						return
 					}
 				}
@@ -482,6 +506,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				if !upstreamErrorAlreadyCommunicated {
 					wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
 				}
+				finishDebugCapture(err)
 				forwardFailedFields := []zap.Field{
 					zap.Int64("account_id", account.ID),
 					zap.String("account_name", account.Name),
@@ -503,6 +528,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				reqLog.Error("gateway.forward_failed", forwardFailedFields...)
 				return
 			}
+			finishDebugCapture(nil)
 
 			// RPM 计数递增（Forward 成功后）
 			// 注意：TOCTOU 竞态是已知且可接受的设计权衡，与 WindowCost 一致的 soft-limit 模式。
@@ -790,6 +816,13 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			}
 			// 记录 Forward 前已写入字节数，Forward 后若增加则说明 SSE 内容已发，禁止 failover
 			writerSizeBeforeForward := c.Writer.Size()
+			debugSession, debugOriginalWriter := h.beginDebugCapture(c, currentAPIKey, account, GetInboundEndpoint(c), attemptParsedReq.Model, reqStream, attemptBody)
+			finishDebugCapture := func(captureErr error) {
+				if debugSession != nil {
+					finishGatewayDebugCapture(c, debugSession, debugOriginalWriter, captureErr)
+					debugSession = nil
+				}
+			}
 			if account.Platform == service.PlatformAntigravity && account.Type != service.AccountTypeAPIKey {
 				result, err = h.antigravityGatewayService.Forward(requestCtx, c, account, attemptBody, hasBoundSession)
 			} else {
@@ -807,11 +840,21 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				accountReleaseFunc()
 			}
 			if err != nil {
+				if service.IsUpstreamFirstByteTimeout(err) {
+					message := err.Error()
+					service.SetOpsUpstreamError(c, http.StatusGatewayTimeout, message, "")
+					if !service.IsResponseCommitted(c) {
+						h.handleStreamingAwareError(c, http.StatusGatewayTimeout, "timeout_error", message, streamStarted || c.Writer.Written())
+					}
+					finishDebugCapture(err)
+					return
+				}
 				// Beta policy block: return 400 immediately, no failover
 				var betaBlockedErr *service.BetaBlockedError
 				if errors.As(err, &betaBlockedErr) {
 					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
 					h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", betaBlockedErr.Message)
+					finishDebugCapture(err)
 					return
 				}
 
@@ -827,6 +870,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						if err != nil {
 							reqLog.Warn("gateway.resolve_fallback_group_failed", zap.Int64("fallback_group_id", *fallbackGroupID), zap.Error(err))
 							_ = h.antigravityGatewayService.WriteMappedClaudeError(c, account, promptTooLongErr.StatusCode, promptTooLongErr.RequestID, promptTooLongErr.Body)
+							finishDebugCapture(err)
 							return
 						}
 						if fallbackGroup.Platform != service.PlatformAnthropic ||
@@ -838,6 +882,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 								zap.String("fallback_subscription_type", fallbackGroup.SubscriptionType),
 							)
 							_ = h.antigravityGatewayService.WriteMappedClaudeError(c, account, promptTooLongErr.StatusCode, promptTooLongErr.RequestID, promptTooLongErr.Body)
+							finishDebugCapture(err)
 							return
 						}
 						fallbackAPIKey := cloneAPIKeyWithGroup(apiKey, fallbackGroup)
@@ -847,6 +892,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 								c.Header("Retry-After", strconv.Itoa(retryAfter))
 							}
 							h.handleStreamingAwareError(c, status, code, message, streamStarted)
+							finishDebugCapture(err)
 							return
 						}
 						// 兜底重试按"直接请求兜底分组"处理：清除强制平台，允许按分组平台调度
@@ -856,9 +902,11 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						currentSubscription = nil
 						fallbackUsed = true
 						retryWithFallback = true
+						finishDebugCapture(err)
 						break
 					}
 					_ = h.antigravityGatewayService.WriteMappedClaudeError(c, account, promptTooLongErr.StatusCode, promptTooLongErr.RequestID, promptTooLongErr.Body)
+					finishDebugCapture(err)
 					return
 				}
 				var failoverErr *service.UpstreamFailoverError
@@ -866,16 +914,20 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
 					if c.Writer.Size() != writerSizeBeforeForward {
 						h.handleFailoverExhausted(c, failoverErr, account.Platform, true)
+						finishDebugCapture(err)
 						return
 					}
 					action := fs.HandleFailoverError(c.Request.Context(), h.gatewayService, account.ID, account.Platform, failoverErr)
 					switch action {
 					case FailoverContinue:
+						finishDebugCapture(err)
 						continue
 					case FailoverExhausted:
 						h.handleFailoverExhausted(c, fs.LastFailoverErr, account.Platform, streamStarted)
+						finishDebugCapture(err)
 						return
 					case FailoverCanceled:
+						finishDebugCapture(err)
 						return
 					}
 				}
@@ -884,6 +936,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				if !upstreamErrorAlreadyCommunicated {
 					wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
 				}
+				finishDebugCapture(err)
 				forwardFailedFields := []zap.Field{
 					zap.Int64("account_id", account.ID),
 					zap.String("account_name", account.Name),
@@ -905,6 +958,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				reqLog.Error("gateway.forward_failed", forwardFailedFields...)
 				return
 			}
+			finishDebugCapture(nil)
 
 			// RPM 计数递增（Forward 成功后）
 			// 注意：TOCTOU 竞态是已知且可接受的设计权衡，与 WindowCost 一致的 soft-limit 模式。
@@ -1801,8 +1855,11 @@ func (h *GatewayHandler) CountTokens(c *gin.Context) {
 	setOpsSelectedAccount(c, account.ID, account.Platform)
 
 	// 转发请求（不记录使用量）
-	if err := h.gatewayService.ForwardCountTokens(c.Request.Context(), c, account, parsedReq); err != nil {
-		reqLog.Error("gateway.count_tokens_forward_failed", zap.Int64("account_id", account.ID), zap.Error(err))
+	debugSession, debugOriginalWriter := h.beginDebugCapture(c, apiKey, account, GetInboundEndpoint(c), parsedReq.Model, false, body)
+	forwardErr := h.gatewayService.ForwardCountTokens(c.Request.Context(), c, account, parsedReq)
+	finishGatewayDebugCapture(c, debugSession, debugOriginalWriter, forwardErr)
+	if forwardErr != nil {
+		reqLog.Error("gateway.count_tokens_forward_failed", zap.Int64("account_id", account.ID), zap.Error(forwardErr))
 		// 错误响应已在 ForwardCountTokens 中处理
 		return
 	}

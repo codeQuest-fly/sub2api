@@ -190,6 +190,97 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardStreamPreservesBodyAnd
 	require.Empty(t, rec.Header().Get("Set-Cookie"), "响应头应经过安全过滤")
 }
 
+func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardDirect_SelectedForceHTTP1Profile(t *testing.T) {
+	upstream := forwardAnthropicAPIKeyPassthroughForHTTP1ProfileTest(t, map[string]string{
+		SettingKeyEnableAnthropicForceHTTP1:           "true",
+		SettingKeyAnthropicForceHTTP1Mode:             anthropicForceHTTP1ModeSelected,
+		SettingKeyAnthropicForceHTTP1APIKeyAccountIDs: `[201]`,
+	})
+
+	require.Equal(t, HTTPUpstreamProfileAnthropicHTTP1, HTTPUpstreamProfileFromContext(upstream.lastReq.Context()))
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardDirect_SelectedForceHTTP1ProfileSkipsUnselectedAccount(t *testing.T) {
+	upstream := forwardAnthropicAPIKeyPassthroughForHTTP1ProfileTest(t, map[string]string{
+		SettingKeyEnableAnthropicForceHTTP1:           "true",
+		SettingKeyAnthropicForceHTTP1Mode:             anthropicForceHTTP1ModeSelected,
+		SettingKeyAnthropicForceHTTP1APIKeyAccountIDs: `[999]`,
+	})
+
+	require.Equal(t, HTTPUpstreamProfileDefault, HTTPUpstreamProfileFromContext(upstream.lastReq.Context()))
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardDirect_AllForceHTTP1Profile(t *testing.T) {
+	upstream := forwardAnthropicAPIKeyPassthroughForHTTP1ProfileTest(t, map[string]string{
+		SettingKeyEnableAnthropicForceHTTP1:           "true",
+		SettingKeyAnthropicForceHTTP1Mode:             anthropicForceHTTP1ModeAll,
+		SettingKeyAnthropicForceHTTP1APIKeyAccountIDs: `[]`,
+	})
+
+	require.Equal(t, HTTPUpstreamProfileAnthropicHTTP1, HTTPUpstreamProfileFromContext(upstream.lastReq.Context()))
+}
+
+func forwardAnthropicAPIKeyPassthroughForHTTP1ProfileTest(t *testing.T, settings map[string]string) *anthropicHTTPUpstreamRecorder {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	resetGatewayForwardingSettingsCacheForTest(t)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages?beta=true", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	body := []byte(`{"model":"claude-3-5-sonnet-latest","max_tokens":32,"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}],"stream":false}`)
+	parsed := &ParsedRequest{
+		Body:   NewRequestBodyRef(body),
+		Model:  "claude-3-5-sonnet-latest",
+		Stream: false,
+	}
+	upstream := &anthropicHTTPUpstreamRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(
+				`{"id":"msg_01","type":"message","model":"claude-3-5-sonnet-latest","usage":{"input_tokens":1,"output_tokens":1}}`,
+			)),
+		},
+	}
+	settingData := map[string]string{
+		SettingKeyEnableClaudeOAuthSystemPromptInjection: "false",
+	}
+	for key, value := range settings {
+		settingData[key] = value
+	}
+	cfg := &config.Config{
+		Gateway: config.GatewayConfig{
+			MaxLineSize: defaultMaxLineSize,
+		},
+		Security: config.SecurityConfig{
+			URLAllowlist: config.URLAllowlistConfig{
+				AllowPrivateHosts: true,
+			},
+		},
+	}
+	svc := &GatewayService{
+		cfg:                  cfg,
+		responseHeaderFilter: compileResponseHeaderFilter(cfg),
+		httpUpstream:         upstream,
+		rateLimitService:     &RateLimitService{},
+		deferredService:      &DeferredService{},
+		settingService: NewSettingService(&gatewayTTLSettingRepo{
+			data: settingData,
+		}, cfg),
+	}
+	account := newAnthropicAPIKeyAccountForTest()
+
+	result, err := svc.Forward(context.Background(), c, account, parsed)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.NotNil(t, upstream.lastReq)
+	require.Equal(t, http.StatusOK, rec.Code)
+	return upstream
+}
+
 func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardCountTokensPreservesBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -1348,6 +1439,232 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardDirect_NonStreamingSuc
 	require.Equal(t, 5, result.Usage.CacheCreationInputTokens)
 	require.Equal(t, 4, result.Usage.CacheReadInputTokens)
 	require.Equal(t, upstreamJSON, rec.Body.String())
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_NonStreamingGlobalCacheTTLWritesBodyAs5m(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	repo := &gatewayTTLSettingRepo{data: map[string]string{
+		SettingKeyEnableAnthropicCacheTTL1hInjection:         "true",
+		SettingKeyAnthropicCacheTTLInjectionTarget:           "1h",
+		SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs: `[201]`,
+	}}
+	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{})
+	svc := &GatewayService{
+		cfg:            &config.Config{},
+		settingService: NewSettingService(repo, &config.Config{}),
+	}
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":12,"output_tokens":7,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3},"cached_tokens":4}}`)),
+	}
+	usage, err := svc.handleNonStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, newAnthropicAPIKeyAccountForTest())
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	require.Equal(t, 5, usage.CacheCreation5mTokens)
+	require.Equal(t, 0, usage.CacheCreation1hTokens)
+	require.Equal(t, int64(5), gjson.Get(rec.Body.String(), "usage.cache_creation.ephemeral_5m_input_tokens").Int())
+	require.Equal(t, int64(0), gjson.Get(rec.Body.String(), "usage.cache_creation.ephemeral_1h_input_tokens").Int())
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_NonStreamingAccountCacheTTLOverrideWins(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	repo := &gatewayTTLSettingRepo{data: map[string]string{
+		SettingKeyEnableAnthropicCacheTTL1hInjection:         "true",
+		SettingKeyAnthropicCacheTTLInjectionTarget:           "5m",
+		SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs: `[201]`,
+	}}
+	gatewayForwardingCache.Store(&cachedGatewayForwardingSettings{})
+	svc := &GatewayService{
+		cfg:            &config.Config{},
+		settingService: NewSettingService(repo, &config.Config{}),
+	}
+
+	account := newAnthropicAPIKeyAccountForTest()
+	account.Extra["cache_ttl_override_enabled"] = true
+	account.Extra["cache_ttl_override_target"] = "1h"
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":12,"output_tokens":7,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3},"cached_tokens":4}}`)),
+	}
+	usage, err := svc.handleNonStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, account)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	require.Equal(t, 0, usage.CacheCreation5mTokens)
+	require.Equal(t, 5, usage.CacheCreation1hTokens)
+	require.Equal(t, int64(0), gjson.Get(rec.Body.String(), "usage.cache_creation.ephemeral_5m_input_tokens").Int())
+	require.Equal(t, int64(5), gjson.Get(rec.Body.String(), "usage.cache_creation.ephemeral_1h_input_tokens").Int())
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_NonStreamingMessageIDRewriteSelectedAccount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resetGatewayForwardingSettingsCacheForTest(t)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	repo := &gatewayTTLSettingRepo{data: map[string]string{
+		SettingKeyEnableAnthropicMessageIDRewrite:           "true",
+		SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs: `[201]`,
+	}}
+	svc := &GatewayService{
+		cfg:            &config.Config{},
+		settingService: NewSettingService(repo, &config.Config{}),
+	}
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"id":"upstream-message-id","type":"message","usage":{"input_tokens":12,"output_tokens":7}}`)),
+	}
+	usage, err := svc.handleNonStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, newAnthropicAPIKeyAccountForTest())
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	require.Regexp(t, `^msg_[0-9A-Za-z]{24}$`, gjson.Get(rec.Body.String(), "id").String())
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_NonStreamingMessageIDRewriteSkipsUnselectedAccount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resetGatewayForwardingSettingsCacheForTest(t)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	repo := &gatewayTTLSettingRepo{data: map[string]string{
+		SettingKeyEnableAnthropicMessageIDRewrite:           "true",
+		SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs: `[999]`,
+	}}
+	svc := &GatewayService{
+		cfg:            &config.Config{},
+		settingService: NewSettingService(repo, &config.Config{}),
+	}
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"id":"upstream-message-id","type":"message","usage":{"input_tokens":12,"output_tokens":7}}`)),
+	}
+	_, err := svc.handleNonStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, newAnthropicAPIKeyAccountForTest())
+	require.NoError(t, err)
+	require.Equal(t, "upstream-message-id", gjson.Get(rec.Body.String(), "id").String())
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_NonStreamingMessageIDRewriteAllAccounts(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resetGatewayForwardingSettingsCacheForTest(t)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	repo := &gatewayTTLSettingRepo{data: map[string]string{
+		SettingKeyEnableAnthropicMessageIDRewrite:           "true",
+		SettingKeyAnthropicMessageIDRewriteMode:             anthropicMessageIDRewriteModeAll,
+		SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs: `[999]`,
+	}}
+	svc := &GatewayService{
+		cfg:            &config.Config{},
+		settingService: NewSettingService(repo, &config.Config{}),
+	}
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"id":"upstream-message-id","type":"message","usage":{"input_tokens":12,"output_tokens":7}}`)),
+	}
+	_, err := svc.handleNonStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, newAnthropicAPIKeyAccountForTest())
+	require.NoError(t, err)
+	require.Regexp(t, `^msg_[0-9A-Za-z]{24}$`, gjson.Get(rec.Body.String(), "id").String())
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_StreamingMessageIDRewriteSelectedAccount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resetGatewayForwardingSettingsCacheForTest(t)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	repo := &gatewayTTLSettingRepo{data: map[string]string{
+		SettingKeyEnableAnthropicMessageIDRewrite:           "true",
+		SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs: `[201]`,
+	}}
+	svc := &GatewayService{
+		cfg:            &config.Config{},
+		settingService: NewSettingService(repo, &config.Config{}),
+	}
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body: io.NopCloser(strings.NewReader(strings.Join([]string{
+			`event: message_start`,
+			`data: {"type":"message_start","message":{"id":"upstream-stream-id","usage":{"input_tokens":11}}}`,
+			``,
+			`event: message_stop`,
+			`data: {"type":"message_stop"}`,
+			``,
+		}, "\n"))),
+	}
+	result, err := svc.handleStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, newAnthropicAPIKeyAccountForTest(), time.Now(), "claude-3-7-sonnet-20250219")
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	var rewrittenID string
+	scanner := bufio.NewScanner(strings.NewReader(rec.Body.String()))
+	for scanner.Scan() {
+		data, ok := extractAnthropicSSEDataLine(scanner.Text())
+		if !ok || gjson.Get(data, "type").String() != "message_start" {
+			continue
+		}
+		rewrittenID = gjson.Get(data, "message.id").String()
+	}
+	require.NoError(t, scanner.Err())
+	require.Regexp(t, `^msg_[0-9A-Za-z]{24}$`, rewrittenID)
+	require.NotEqual(t, "upstream-stream-id", rewrittenID)
+}
+
+func TestGatewayService_AnthropicAPIKey_NonStreamingMessageIDRewriteSelectedAccount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resetGatewayForwardingSettingsCacheForTest(t)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	repo := &gatewayTTLSettingRepo{data: map[string]string{
+		SettingKeyEnableAnthropicMessageIDRewrite:           "true",
+		SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs: `[201]`,
+	}}
+	svc := &GatewayService{
+		cfg:              &config.Config{},
+		rateLimitService: &RateLimitService{},
+		settingService:   NewSettingService(repo, &config.Config{}),
+	}
+	account := newAnthropicAPIKeyAccountForTest()
+	account.Extra = nil
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"id":"upstream-message-id","type":"message","model":"claude-3-5-sonnet","usage":{"input_tokens":12,"output_tokens":7}}`)),
+	}
+	usage, err := svc.handleNonStreamingResponse(context.Background(), resp, c, account, "claude-3-5-sonnet", "claude-3-5-sonnet")
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	require.Regexp(t, `^msg_[0-9A-Za-z]{24}$`, gjson.Get(rec.Body.String(), "id").String())
 }
 
 func TestGatewayService_AnthropicAPIKeyPassthrough_ForwardDirect_InvalidTokenType(t *testing.T) {

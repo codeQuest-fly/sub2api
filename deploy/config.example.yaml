@@ -149,6 +149,12 @@ gateway:
   # Timeout for waiting upstream response headers (seconds)
   # 等待上游响应头超时时间（秒）
   response_header_timeout: 600
+  # Legacy fallback for /v1/messages first-byte timeout (seconds, 0=disabled).
+  # When the separate streaming/non-streaming settings have not been saved in the admin UI,
+  # a positive value enables both modes with the same timeout.
+  # /v1/messages 首字节超时旧版兼容值（秒，0=禁用）。管理后台尚未保存流式/非流式独立配置时，
+  # 正数会同时启用两种模式并使用相同超时时间。
+  messages_first_byte_timeout: 0
   # OpenAI/Codex upstream response header timeout (seconds, 0=disabled)
   # OpenAI/Codex 等待上游响应头超时时间（秒，0=禁用本地响应头超时）
   openai_response_header_timeout: 0
@@ -164,6 +170,15 @@ gateway:
   # Enable Gemini upstream response header debug logs (default: false)
   # 是否开启 Gemini 上游响应头调试日志（默认 false）
   gemini_debug_response_headers: false
+  # Per-account upstream request/response capture. The runtime master switch and
+  # account switch are managed in the admin UI; these values only bound storage.
+  # 单账号上游请求/响应采集。运行时总开关和账号开关由管理后台控制；以下仅限制本地存储。
+  debug_capture:
+    base_dir: data/gateway-debug
+    max_body_bytes: 67108864
+    max_total_bytes: 1073741824
+    retention_hours: 24
+    cleanup_interval_minutes: 10
   # Sora max request body size in bytes (0=use max_body_size)
   # Sora 请求体最大字节数（0=使用 max_body_size）
   sora_max_body_size: 268435456

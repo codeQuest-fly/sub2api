@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"context"
@@ -59,6 +60,7 @@ const (
 
 const (
 	upstreamProtocolModeDefault          = "default"
+	upstreamProtocolModeAnthropicH1      = "anthropic_h1"
 	upstreamProtocolModeOpenAIH1         = "openai_h1"
 	upstreamProtocolModeOpenAIH2         = "openai_h2"
 	upstreamProtocolModeOpenAIH1Fallback = "openai_h1_fallback"
@@ -90,7 +92,7 @@ type upstreamClientEntry struct {
 	client       *http.Client // HTTP 客户端实例
 	proxyKey     string       // 代理标识（用于检测代理变更）
 	poolKey      string       // 连接池配置标识（用于检测配置变更）
-	protocolMode string       // 协议模式（default/openai_h1/openai_h2/openai_h1_fallback）
+	protocolMode string       // 协议模式（default/anthropic_h1/openai_h1/openai_h2/openai_h1_fallback）
 	lastUsed     int64        // 最后使用时间戳（纳秒），用于 LRU 淘汰
 	inFlight     int64        // 当前进行中的请求数，>0 时不可淘汰
 }
@@ -120,9 +122,10 @@ type openAIHTTP2FallbackState struct {
 // 7. 代理变更时清空旧连接池，避免复用错误代理
 // 8. 账号并发数与连接池上限对应（账号隔离策略下）
 type httpUpstreamService struct {
-	cfg     *config.Config                  // 全局配置
-	mu      sync.RWMutex                    // 保护 clients map 的读写锁
-	clients map[string]*upstreamClientEntry // 客户端缓存池，key 由隔离策略决定
+	cfg          *config.Config                      // 全局配置
+	debugCapture *service.GatewayDebugCaptureService // 仅在已选中账号的网关请求作用域内采集
+	mu           sync.RWMutex                        // 保护 clients map 的读写锁
+	clients      map[string]*upstreamClientEntry     // 客户端缓存池，key 由隔离策略决定
 	// OpenAI 走 HTTP/HTTPS 代理时的 H2->H1 回退状态（key=标准化 proxyKey）
 	openAIHTTP2Fallbacks sync.Map
 }
@@ -136,9 +139,19 @@ type httpUpstreamService struct {
 // 返回:
 //   - service.HTTPUpstream 接口实现
 func NewHTTPUpstream(cfg *config.Config) service.HTTPUpstream {
+	return newHTTPUpstream(cfg, nil)
+}
+
+// NewHTTPUpstreamWithDebug wires the optional per-account upstream capture service.
+func NewHTTPUpstreamWithDebug(cfg *config.Config, debugCapture *service.GatewayDebugCaptureService) service.HTTPUpstream {
+	return newHTTPUpstream(cfg, debugCapture)
+}
+
+func newHTTPUpstream(cfg *config.Config, debugCapture *service.GatewayDebugCaptureService) service.HTTPUpstream {
 	return &httpUpstreamService{
-		cfg:     cfg,
-		clients: make(map[string]*upstreamClientEntry),
+		cfg:          cfg,
+		debugCapture: debugCapture,
+		clients:      make(map[string]*upstreamClientEntry),
 	}
 }
 
@@ -173,11 +186,31 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 		return nil, err
 	}
 
-	// 执行请求
+	// 仅已注册的用户网关账号作用域会创建采集；后台探测与刷新不会命中。
+	debugAttempt := s.startDebugCapture(req, accountID)
+	// 执行请求。首字节计时从真正进入 http.Client.Do 开始，不包含账号调度和请求构建。
+	req, firstByteTimeout := prepareUpstreamFirstByteTimeout(req)
 	resp, err := entry.client.Do(req)
 	if err != nil {
-		s.recordOpenAIHTTP2Failure(profile, entry.protocolMode, entry.proxyKey, err)
+		err = firstByteTimeout.finishRequest(err)
+		if debugAttempt != nil {
+			debugAttempt.Finish(err)
+		}
+		if !service.IsUpstreamFirstByteTimeout(err) {
+			s.recordOpenAIHTTP2Failure(profile, entry.protocolMode, entry.proxyKey, err)
+		}
 		// 请求失败，立即减少计数
+		atomic.AddInt64(&entry.inFlight, -1)
+		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
+		return nil, err
+	}
+	if err := firstByteTimeout.awaitResponse(resp); err != nil {
+		if debugAttempt != nil {
+			debugAttempt.Finish(err)
+		}
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
 		return nil, err
@@ -193,6 +226,9 @@ func (s *httpUpstreamService) Do(req *http.Request, proxyURL string, accountID i
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
 	})
+	if debugAttempt != nil {
+		debugAttempt.WrapResponse(resp)
+	}
 
 	return resp, nil
 }
@@ -230,11 +266,28 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 		return nil, err
 	}
 
+	debugAttempt := s.startDebugCapture(req, accountID)
+	req, firstByteTimeout := prepareUpstreamFirstByteTimeout(req)
 	resp, err := entry.client.Do(req)
 	if err != nil {
+		err = firstByteTimeout.finishRequest(err)
+		if debugAttempt != nil {
+			debugAttempt.Finish(err)
+		}
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
 		slog.Debug("tls_fingerprint_request_failed", "account_id", accountID, "error", err)
+		return nil, err
+	}
+	if err := firstByteTimeout.awaitResponse(resp); err != nil {
+		if debugAttempt != nil {
+			debugAttempt.Finish(err)
+		}
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		atomic.AddInt64(&entry.inFlight, -1)
+		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
 		return nil, err
 	}
 
@@ -244,8 +297,18 @@ func (s *httpUpstreamService) DoWithTLS(req *http.Request, proxyURL string, acco
 		atomic.AddInt64(&entry.inFlight, -1)
 		atomic.StoreInt64(&entry.lastUsed, time.Now().UnixNano())
 	})
+	if debugAttempt != nil {
+		debugAttempt.WrapResponse(resp)
+	}
 
 	return resp, nil
+}
+
+func (s *httpUpstreamService) startDebugCapture(req *http.Request, accountID int64) *service.GatewayDebugCaptureAttempt {
+	if s == nil || s.debugCapture == nil || req == nil {
+		return nil
+	}
+	return s.debugCapture.StartUpstreamAttempt(req.Context(), accountID, req)
 }
 
 // acquireClientWithTLS 获取或创建带 TLS 指纹的客户端
@@ -263,9 +326,10 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 	}
 	settings := s.resolvePoolSettings(isolation, accountConcurrency)
 	settings = s.applyProfilePoolSettings(settings, upstreamProfile)
+	protocolMode := s.resolveProtocolMode(upstreamProfile, proxyKey, parsedProxy)
 	// TLS 指纹客户端使用独立的缓存键，加 "tls:" 前缀
-	cacheKey := "tls:" + buildCacheKey(isolation, proxyKey, accountID, upstreamProtocolModeDefault)
-	poolKey := buildPoolKey(settings, upstreamProtocolModeDefault) + ":tls"
+	cacheKey := "tls:" + buildCacheKey(isolation, proxyKey, accountID, protocolMode)
+	poolKey := buildPoolKey(settings, protocolMode) + ":tls"
 
 	now := time.Now()
 	nowUnix := now.UnixNano()
@@ -316,7 +380,7 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 
 	// 创建带 TLS 指纹的 Transport
 	slog.Debug("tls_fingerprint_creating_new_client", "account_id", accountID, "cache_key", cacheKey, "proxy", proxyKey)
-	transport, err := buildUpstreamTransportWithTLSFingerprint(settings, parsedProxy, profile)
+	transport, err := buildUpstreamTransportWithTLSFingerprint(settings, parsedProxy, profile, protocolMode)
 	if err != nil {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("build TLS fingerprint transport: %w", err)
@@ -328,9 +392,10 @@ func (s *httpUpstreamService) getClientEntryWithTLS(proxyURL string, accountID i
 	}
 
 	entry := &upstreamClientEntry{
-		client:   client,
-		proxyKey: proxyKey,
-		poolKey:  poolKey,
+		client:       client,
+		proxyKey:     proxyKey,
+		poolKey:      poolKey,
+		protocolMode: protocolMode,
 	}
 	atomic.StoreInt64(&entry.lastUsed, nowUnix)
 	if markInFlight {
@@ -751,6 +816,9 @@ func (s *httpUpstreamService) resolveOpenAIHTTP2Settings() openAIHTTP2Settings {
 }
 
 func (s *httpUpstreamService) resolveProtocolMode(profile service.HTTPUpstreamProfile, proxyKey string, parsedProxy *url.URL) string {
+	if profile == service.HTTPUpstreamProfileAnthropicHTTP1 {
+		return upstreamProtocolModeAnthropicH1
+	}
 	if profile != service.HTTPUpstreamProfileOpenAI {
 		return upstreamProtocolModeDefault
 	}
@@ -1060,7 +1128,7 @@ func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL, protocolMo
 	switch protocolMode {
 	case upstreamProtocolModeOpenAIH2:
 		transport.ForceAttemptHTTP2 = true
-	case upstreamProtocolModeOpenAIH1:
+	case upstreamProtocolModeAnthropicH1, upstreamProtocolModeOpenAIH1:
 		transport.ForceAttemptHTTP2 = false
 		transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
 	case upstreamProtocolModeOpenAIH1Fallback:
@@ -1090,7 +1158,8 @@ func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL, protocolMo
 //   - nil/空: 直连，使用 TLSFingerprintDialer
 //   - http/https: HTTP 代理，使用 HTTPProxyDialer（CONNECT 隧道 + utls 握手）
 //   - socks5: SOCKS5 代理，使用 SOCKS5ProxyDialer（SOCKS5 隧道 + utls 握手）
-func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *url.URL, profile *tlsfingerprint.Profile) (*http.Transport, error) {
+func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *url.URL, profile *tlsfingerprint.Profile, protocolMode string) (*http.Transport, error) {
+	profile = tlsFingerprintProfileForProtocol(profile, protocolMode)
 	transport := &http.Transport{
 		MaxIdleConns:          settings.maxIdleConns,
 		MaxIdleConnsPerHost:   settings.maxIdleConnsPerHost,
@@ -1099,6 +1168,9 @@ func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *u
 		ResponseHeaderTimeout: settings.responseHeaderTimeout,
 		// 禁用默认的 TLS，我们使用自定义的 DialTLSContext
 		ForceAttemptHTTP2: false,
+	}
+	if protocolMode == upstreamProtocolModeAnthropicH1 {
+		transport.TLSNextProto = make(map[string]func(string, *tls.Conn) http.RoundTripper)
 	}
 
 	// 根据代理类型选择合适的 TLS 指纹 Dialer
@@ -1132,12 +1204,149 @@ func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *u
 	return transport, nil
 }
 
+func tlsFingerprintProfileForProtocol(profile *tlsfingerprint.Profile, protocolMode string) *tlsfingerprint.Profile {
+	if protocolMode != upstreamProtocolModeAnthropicH1 || profile == nil {
+		return profile
+	}
+	cloned := *profile
+	cloned.ALPNProtocols = []string{"http/1.1"}
+	return &cloned
+}
+
 // trackedBody 带跟踪功能的响应体包装器
 // 在 Close 时执行回调，用于更新请求计数
 type trackedBody struct {
 	io.ReadCloser // 原始响应体
 	once          sync.Once
 	onClose       func() // 关闭时的回调函数
+}
+
+type upstreamFirstByteTimeoutControl struct {
+	timeoutErr *service.UpstreamFirstByteTimeoutError
+	cancel     context.CancelCauseFunc
+	timer      *time.Timer
+	state      atomic.Int32
+}
+
+const (
+	firstByteTimeoutActive int32 = iota
+	firstByteTimeoutStopped
+	firstByteTimeoutExpired
+)
+
+func prepareUpstreamFirstByteTimeout(req *http.Request) (*http.Request, *upstreamFirstByteTimeoutControl) {
+	if req == nil {
+		return req, nil
+	}
+	timeout := service.UpstreamFirstByteTimeoutFromContext(req.Context())
+	if timeout <= 0 {
+		return req, nil
+	}
+
+	ctx, cancel := context.WithCancelCause(req.Context())
+	control := &upstreamFirstByteTimeoutControl{
+		timeoutErr: &service.UpstreamFirstByteTimeoutError{Timeout: timeout},
+		cancel:     cancel,
+	}
+	control.timer = time.AfterFunc(timeout, func() {
+		if control.state.CompareAndSwap(firstByteTimeoutActive, firstByteTimeoutExpired) {
+			control.cancel(control.timeoutErr)
+		}
+	})
+	return req.WithContext(ctx), control
+}
+
+func (c *upstreamFirstByteTimeoutControl) stopTimer() {
+	if c == nil || !c.state.CompareAndSwap(firstByteTimeoutActive, firstByteTimeoutStopped) {
+		return
+	}
+	if c.timer != nil {
+		c.timer.Stop()
+	}
+}
+
+func (c *upstreamFirstByteTimeoutControl) finishRequest(err error) error {
+	if c == nil {
+		return err
+	}
+	if c.state.Load() == firstByteTimeoutExpired {
+		return c.timeoutErr
+	}
+	c.stopTimer()
+	c.cancel(context.Canceled)
+	if c.state.Load() == firstByteTimeoutExpired {
+		return c.timeoutErr
+	}
+	return err
+}
+
+func (c *upstreamFirstByteTimeoutControl) wrapResponse(resp *http.Response) {
+	if c == nil {
+		return
+	}
+	if resp == nil || resp.Body == nil {
+		c.stopTimer()
+		c.cancel(context.Canceled)
+		return
+	}
+	resp.Body = &upstreamFirstByteTimeoutBody{
+		ReadCloser: resp.Body,
+		control:    c,
+	}
+}
+
+func (c *upstreamFirstByteTimeoutControl) awaitResponse(resp *http.Response) error {
+	if c == nil {
+		return nil
+	}
+	c.wrapResponse(resp)
+	if resp == nil || resp.Body == nil {
+		return nil
+	}
+
+	var first [1]byte
+	n, err := resp.Body.Read(first[:])
+	if n > 0 {
+		resp.Body = &readerReadCloser{
+			Reader: io.MultiReader(bytes.NewReader(first[:n]), resp.Body),
+			Closer: resp.Body,
+		}
+		return nil
+	}
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
+}
+
+type readerReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
+type upstreamFirstByteTimeoutBody struct {
+	io.ReadCloser
+	control *upstreamFirstByteTimeoutControl
+}
+
+func (b *upstreamFirstByteTimeoutBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 || err != nil {
+		if b.control.state.Load() == firstByteTimeoutExpired {
+			return 0, b.control.timeoutErr
+		}
+		b.control.stopTimer()
+		if b.control.state.Load() == firstByteTimeoutExpired {
+			return 0, b.control.timeoutErr
+		}
+	}
+	return n, err
+}
+
+func (b *upstreamFirstByteTimeoutBody) Close() error {
+	b.control.stopTimer()
+	b.control.cancel(context.Canceled)
+	return b.ReadCloser.Close()
 }
 
 // Close 关闭响应体并执行回调

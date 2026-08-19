@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 // monitorHTTPClient 共享一个 http.Client，避免每次检测重建 transport。
@@ -46,7 +48,8 @@ type CheckOptions struct {
 	ExtraHeaders map[string]string
 	// BodyOverrideMode: off | merge | replace
 	BodyOverrideMode string
-	// BodyOverride 在 merge 模式下做浅合并（key 命中黑名单时静默丢弃），
+	// BodyOverride 在 merge 模式下做顶层浅合并；字段值为 null 时删除同名顶层字段，
+	// `"a.b": null` 可删除嵌套字段。key 命中黑名单时静默丢弃。
 	// 在 replace 模式下直接当作完整 body。
 	BodyOverride map[string]any
 }
@@ -348,11 +351,18 @@ func mergeHeaders(base map[string]string, opts *CheckOptions) map[string]string 
 	return out
 }
 
+type monitorBodyMergeOp struct {
+	path   string
+	value  any
+	delete bool
+}
+
 // buildRequestBody 根据 body_override_mode 构造请求 body。
 //
 //   - off:     adapter 默认 body
 //   - merge:   adapter 默认 body 与 BodyOverride 浅合并；BodyOverride 中命中
-//     bodyMergeKeyDenyList[provider] 的 key 会被静默丢弃，避免破坏 challenge / model 路由
+//     bodyMergeKeyDenyList[provider] 的 key 会被静默丢弃，避免破坏 challenge / model 路由。
+//     额外支持：顶层字段值为 null 时删除该字段；`"a.b": null` 删除嵌套字段
 //   - replace: 直接 marshal BodyOverride 作为完整 body
 //
 // 任何 mode 返回的 []byte 都已经是合法 JSON，可直接送入 postRawJSON。
@@ -381,22 +391,121 @@ func buildRequestBody(adapter providerAdapter, provider, apiMode, model, prompt 
 		return defaultBody, nil
 	}
 
-	var defaultMap map[string]any
-	if err := json.Unmarshal(defaultBody, &defaultMap); err != nil {
-		return nil, fmt.Errorf("unmarshal default body for merge: %w", err)
-	}
 	deny := bodyMergeKeyDenyList[bodyMergeDenyKey(provider, apiMode)]
-	for k, v := range opts.BodyOverride {
-		if deny[k] {
-			continue
-		}
-		defaultMap[k] = v
-	}
-	merged, err := json.Marshal(defaultMap)
+	merged, err := applyBodyOverrideMerge(defaultBody, opts.BodyOverride, deny)
 	if err != nil {
-		return nil, fmt.Errorf("marshal merged body: %w", err)
+		return nil, fmt.Errorf("merge body_override: %w", err)
 	}
 	return merged, nil
+}
+
+func applyBodyOverrideMerge(defaultBody []byte, override map[string]any, deny map[string]bool) ([]byte, error) {
+	body := defaultBody
+	if len(override) == 0 {
+		return body, nil
+	}
+
+	plainKeys := make([]string, 0, len(override))
+	plainValues := make(map[string]any, len(override))
+	ops := make([]monitorBodyMergeOp, 0)
+
+	for key, value := range override {
+		rootKey := key
+		if dot := strings.IndexByte(rootKey, '.'); dot >= 0 {
+			rootKey = rootKey[:dot]
+		}
+		if deny[rootKey] {
+			continue
+		}
+		switch {
+		case value == nil:
+			ops = append(ops, monitorBodyMergeOp{path: key, delete: true})
+		case strings.Contains(key, "."):
+			ops = append(ops, monitorBodyMergeOp{path: key, value: value})
+		case monitorBodyOverrideNeedsNestedPatch(value):
+			ops = appendMonitorBodyMergeOps(ops, key, value)
+		default:
+			plainKeys = append(plainKeys, key)
+			plainValues[key] = value
+		}
+	}
+
+	sort.Strings(plainKeys)
+	for _, key := range plainKeys {
+		next, err := sjson.SetBytes(body, key, plainValues[key])
+		if err != nil {
+			return nil, fmt.Errorf("set %s: %w", key, err)
+		}
+		body = next
+	}
+
+	sort.SliceStable(ops, func(i, j int) bool {
+		if ops[i].path == ops[j].path {
+			if ops[i].delete == ops[j].delete {
+				return false
+			}
+			return !ops[i].delete && ops[j].delete
+		}
+		return ops[i].path < ops[j].path
+	})
+	for _, op := range ops {
+		var (
+			next []byte
+			err  error
+		)
+		if op.delete {
+			if !gjson.GetBytes(body, op.path).Exists() {
+				continue
+			}
+			next, err = sjson.DeleteBytes(body, op.path)
+		} else {
+			next, err = sjson.SetBytes(body, op.path, op.value)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("patch %s: %w", op.path, err)
+		}
+		body = next
+	}
+
+	return body, nil
+}
+
+func monitorBodyOverrideNeedsNestedPatch(value any) bool {
+	m, ok := value.(map[string]any)
+	if !ok {
+		return false
+	}
+	for _, nested := range m {
+		if nested == nil || monitorBodyOverrideNeedsNestedPatch(nested) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendMonitorBodyMergeOps(dst []monitorBodyMergeOp, prefix string, value any) []monitorBodyMergeOp {
+	m, ok := value.(map[string]any)
+	if !ok {
+		return append(dst, monitorBodyMergeOp{path: prefix, value: value})
+	}
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		path := prefix + "." + key
+		nested := m[key]
+		switch {
+		case nested == nil:
+			dst = append(dst, monitorBodyMergeOp{path: path, delete: true})
+		case monitorBodyOverrideNeedsNestedPatch(nested):
+			dst = appendMonitorBodyMergeOps(dst, path, nested)
+		default:
+			dst = append(dst, monitorBodyMergeOp{path: path, value: nested})
+		}
+	}
+	return dst
 }
 
 // bodyMergeKeyDenyList 在 merge 模式下，禁止用户覆盖这些 provider-specific 的关键字段。

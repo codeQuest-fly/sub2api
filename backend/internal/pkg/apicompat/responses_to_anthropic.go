@@ -3,7 +3,10 @@ package apicompat
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/anthropicid"
 )
 
 // ---------------------------------------------------------------------------
@@ -14,8 +17,16 @@ import (
 // Anthropic Messages response. Reasoning output items are mapped to thinking
 // blocks; function_call items become tool_use blocks.
 func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicResponse {
+	return ResponsesToAnthropicWithOptions(resp, model, ResponsesToAnthropicOptions{})
+}
+
+type ResponsesToAnthropicOptions struct {
+	GenerateAnthropicMessageID bool
+}
+
+func ResponsesToAnthropicWithOptions(resp *ResponsesResponse, model string, opts ResponsesToAnthropicOptions) *AnthropicResponse {
 	out := &AnthropicResponse{
-		ID:    resp.ID,
+		ID:    anthropicResponseID(resp.ID, opts.GenerateAnthropicMessageID),
 		Type:  "message",
 		Role:  "assistant",
 		Model: model,
@@ -188,13 +199,21 @@ type ResponsesEventToAnthropicState struct {
 	ResponseID string
 	Model      string
 	Created    int64
+
+	GenerateAnthropicMessageID bool
 }
 
 // NewResponsesEventToAnthropicState returns an initialised stream state.
 func NewResponsesEventToAnthropicState() *ResponsesEventToAnthropicState {
+	return NewResponsesEventToAnthropicStateWithOptions(ResponsesToAnthropicOptions{})
+}
+
+func NewResponsesEventToAnthropicStateWithOptions(opts ResponsesToAnthropicOptions) *ResponsesEventToAnthropicState {
 	return &ResponsesEventToAnthropicState{
-		OutputIndexToBlockIdx: make(map[int]int),
-		Created:               time.Now().Unix(),
+		OutputIndexToBlockIdx:      make(map[int]int),
+		ResponseID:                 anthropicResponseID("", opts.GenerateAnthropicMessageID),
+		Created:                    time.Now().Unix(),
+		GenerateAnthropicMessageID: opts.GenerateAnthropicMessageID,
 	}
 }
 
@@ -282,7 +301,7 @@ func ResponsesAnthropicEventToSSE(evt AnthropicStreamEvent) (string, error) {
 
 func resToAnthHandleCreated(evt *ResponsesStreamEvent, state *ResponsesEventToAnthropicState) []AnthropicStreamEvent {
 	if evt.Response != nil {
-		state.ResponseID = evt.Response.ID
+		state.ResponseID = anthropicResponseID(evt.Response.ID, state.GenerateAnthropicMessageID)
 		// Only use upstream model if no override was set (e.g. originalModel)
 		if state.Model == "" {
 			state.Model = evt.Response.Model
@@ -308,6 +327,16 @@ func resToAnthHandleCreated(evt *ResponsesStreamEvent, state *ResponsesEventToAn
 			},
 		},
 	}}
+}
+
+func anthropicResponseID(upstreamID string, generate bool) string {
+	if upstreamID == "" {
+		return anthropicid.GenerateMessageID()
+	}
+	if !generate || strings.HasPrefix(upstreamID, "msg_") {
+		return upstreamID
+	}
+	return anthropicid.GenerateMessageID()
 }
 
 func resToAnthHandleOutputItemAdded(evt *ResponsesStreamEvent, state *ResponsesEventToAnthropicState) []AnthropicStreamEvent {

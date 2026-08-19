@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { mount } from '@vue/test-utils'
 
-const { updateAccountMock, checkMixedChannelRiskMock } = vi.hoisted(() => ({
+const { updateAccountMock, updateDebugCaptureMock, checkMixedChannelRiskMock } = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
+  updateDebugCaptureMock: vi.fn(),
   checkMixedChannelRiskMock: vi.fn()
 }))
 
@@ -25,6 +26,7 @@ vi.mock('@/api/admin', () => ({
   adminAPI: {
     accounts: {
       update: updateAccountMock,
+      updateDebugCapture: updateDebugCaptureMock,
       checkMixedChannelRisk: checkMixedChannelRiskMock
     },
     settings: {
@@ -189,6 +191,23 @@ function mountModal(account = buildAccount()) {
 }
 
 describe('EditAccountModal', () => {
+  it('updates the account debug capture switch through the dedicated API', async () => {
+    const account = buildAccount()
+    account.debug_capture_enabled = false
+    updateAccountMock.mockReset()
+    updateDebugCaptureMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+    updateDebugCaptureMock.mockResolvedValue({ ...account, debug_capture_enabled: true })
+
+    const wrapper = mountModal(account)
+    await wrapper.get('[data-testid="gateway-debug-toggle"]').trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+
+    expect(updateDebugCaptureMock).toHaveBeenCalledWith(account.id, true)
+  })
+
   it('reopening the same account rehydrates the OpenAI whitelist from props', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()

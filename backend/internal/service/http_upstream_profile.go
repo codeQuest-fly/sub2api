@@ -7,8 +7,9 @@ import "context"
 type HTTPUpstreamProfile string
 
 const (
-	HTTPUpstreamProfileDefault HTTPUpstreamProfile = ""
-	HTTPUpstreamProfileOpenAI  HTTPUpstreamProfile = "openai"
+	HTTPUpstreamProfileDefault        HTTPUpstreamProfile = ""
+	HTTPUpstreamProfileOpenAI         HTTPUpstreamProfile = "openai"
+	HTTPUpstreamProfileAnthropicHTTP1 HTTPUpstreamProfile = "anthropic_http1"
 )
 
 type httpUpstreamProfileContextKey struct{}
@@ -34,7 +35,7 @@ func HTTPUpstreamProfileFromContext(ctx context.Context) HTTPUpstreamProfile {
 		return HTTPUpstreamProfileDefault
 	}
 	switch profile {
-	case HTTPUpstreamProfileOpenAI:
+	case HTTPUpstreamProfileOpenAI, HTTPUpstreamProfileAnthropicHTTP1:
 		return profile
 	default:
 		return HTTPUpstreamProfileDefault

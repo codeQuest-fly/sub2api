@@ -75,6 +75,76 @@ func (s *HTTPUpstreamSuite) TestCustomResponseHeaderTimeout() {
 	require.Equal(s.T(), 7*time.Second, transport.ResponseHeaderTimeout, "ResponseHeaderTimeout mismatch")
 }
 
+func (s *HTTPUpstreamSuite) TestFirstByteTimeoutCancelsAfterResponseHeaders() {
+	requestCanceled := make(chan struct{})
+	upstream := newLocalTestServer(s.T(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(requestCanceled)
+	}))
+	s.T().Cleanup(upstream.Close)
+
+	up := NewHTTPUpstream(s.cfg)
+	req, err := http.NewRequest(http.MethodGet, upstream.URL, nil)
+	require.NoError(s.T(), err)
+	req = req.WithContext(service.WithUpstreamFirstByteTimeout(req.Context(), 50*time.Millisecond))
+
+	resp, err := up.Do(req, "", 1, 1)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(s.T(), err)
+	require.True(s.T(), service.IsUpstreamFirstByteTimeout(err), "unexpected error: %v", err)
+	select {
+	case <-requestCanceled:
+	case <-time.After(time.Second):
+		s.T().Fatal("upstream request was not canceled after first-byte timeout")
+	}
+}
+
+func (s *HTTPUpstreamSuite) TestFirstByteTimeoutStopsAfterFirstBodyByte() {
+	upstream := newLocalTestServer(s.T(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "a")
+		w.(http.Flusher).Flush()
+		time.Sleep(100 * time.Millisecond)
+		_, _ = io.WriteString(w, "b")
+	}))
+	s.T().Cleanup(upstream.Close)
+
+	up := NewHTTPUpstream(s.cfg)
+	req, err := http.NewRequest(http.MethodGet, upstream.URL, nil)
+	require.NoError(s.T(), err)
+	req = req.WithContext(service.WithUpstreamFirstByteTimeout(req.Context(), 30*time.Millisecond))
+
+	resp, err := up.Do(req, "", 1, 1)
+	require.NoError(s.T(), err)
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "ab", string(body))
+}
+
+func (s *HTTPUpstreamSuite) TestFirstByteTimeoutCancelsWhileWaitingForHeaders() {
+	upstream := newLocalTestServer(s.T(), http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	s.T().Cleanup(upstream.Close)
+
+	up := NewHTTPUpstream(s.cfg)
+	req, err := http.NewRequest(http.MethodGet, upstream.URL, nil)
+	require.NoError(s.T(), err)
+	req = req.WithContext(service.WithUpstreamFirstByteTimeout(req.Context(), 30*time.Millisecond))
+
+	resp, err := up.Do(req, "", 1, 1)
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(s.T(), err)
+	require.True(s.T(), service.IsUpstreamFirstByteTimeout(err), "unexpected error: %v", err)
+}
+
 // TestGetOrCreateClient_InvalidURLReturnsError 测试无效代理 URL 返回错误
 // 验证解析失败时拒绝回退到直连模式
 func (s *HTTPUpstreamSuite) TestGetOrCreateClient_InvalidURLReturnsError() {
@@ -144,6 +214,30 @@ func (s *HTTPUpstreamSuite) TestOpenAIProfileHTTP2DisabledUsesHTTP1Transport() {
 	require.False(s.T(), transport.ForceAttemptHTTP2, "OpenAI HTTP/2 disabled should not force H2")
 	require.NotNil(s.T(), transport.TLSNextProto, "HTTP/1 mode should disable automatic H2 negotiation")
 	require.Equal(s.T(), upstreamProtocolModeOpenAIH1, entry.protocolMode)
+}
+
+func (s *HTTPUpstreamSuite) TestAnthropicHTTP1ProfileDisablesHTTP2() {
+	svc := s.newService()
+	entry, err := svc.getClientEntry("", 1, 1, service.HTTPUpstreamProfileAnthropicHTTP1, false, false)
+	require.NoError(s.T(), err)
+	transport, ok := entry.client.Transport.(*http.Transport)
+	require.True(s.T(), ok, "expected *http.Transport")
+	require.False(s.T(), transport.ForceAttemptHTTP2, "Anthropic HTTP/1.1 profile should not force H2")
+	require.NotNil(s.T(), transport.TLSNextProto, "Anthropic HTTP/1.1 profile should disable automatic H2 negotiation")
+	require.Equal(s.T(), upstreamProtocolModeAnthropicH1, entry.protocolMode)
+}
+
+func (s *HTTPUpstreamSuite) TestAnthropicHTTP1TLSFingerprintForcesHTTP11ALPN() {
+	profile := &tlsfingerprint.Profile{
+		Name:          "test",
+		ALPNProtocols: []string{"h2", "http/1.1"},
+	}
+
+	got := tlsFingerprintProfileForProtocol(profile, upstreamProtocolModeAnthropicH1)
+
+	require.NotSame(s.T(), profile, got)
+	require.Equal(s.T(), []string{"h2", "http/1.1"}, profile.ALPNProtocols)
+	require.Equal(s.T(), []string{"http/1.1"}, got.ALPNProtocols)
 }
 
 func (s *HTTPUpstreamSuite) TestOpenAIHeaderTimeoutChangeRebuildsClient() {

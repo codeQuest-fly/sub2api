@@ -3782,6 +3782,100 @@
               </p>
             </div>
             <div class="space-y-5 p-6">
+              <div
+                class="space-y-3 border-b border-gray-100 pb-5 dark:border-dark-700"
+              >
+                <div class="flex items-start justify-between gap-6">
+                  <div>
+                    <label
+                      class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.streamFirstByteTimeout",
+                        )
+                      }}
+                    </label>
+                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.streamFirstByteTimeoutHint",
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <Toggle
+                    v-model="form.messages_stream_first_byte_timeout_enabled"
+                  />
+                </div>
+                <div
+                  v-if="form.messages_stream_first_byte_timeout_enabled"
+                  class="flex items-center justify-between gap-6"
+                >
+                  <label class="text-sm text-gray-600 dark:text-gray-400">
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.firstByteTimeoutSeconds",
+                      )
+                    }}
+                  </label>
+                  <input
+                    v-model.number="form.messages_stream_first_byte_timeout_seconds"
+                    type="number"
+                    min="1"
+                    step="1"
+                    class="input w-32 shrink-0"
+                  />
+                </div>
+              </div>
+
+              <div
+                class="space-y-3 border-b border-gray-100 pb-5 dark:border-dark-700"
+              >
+                <div class="flex items-start justify-between gap-6">
+                  <div>
+                    <label
+                      class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.nonStreamFirstByteTimeout",
+                        )
+                      }}
+                    </label>
+                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.nonStreamFirstByteTimeoutHint",
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <Toggle
+                    v-model="form.messages_non_stream_first_byte_timeout_enabled"
+                  />
+                </div>
+                <div
+                  v-if="form.messages_non_stream_first_byte_timeout_enabled"
+                  class="flex items-center justify-between gap-6"
+                >
+                  <label class="text-sm text-gray-600 dark:text-gray-400">
+                    {{
+                      t(
+                        "admin.settings.gatewayForwarding.firstByteTimeoutSeconds",
+                      )
+                    }}
+                  </label>
+                  <input
+                    v-model.number="form.messages_non_stream_first_byte_timeout_seconds"
+                    type="number"
+                    min="1"
+                    step="1"
+                    class="input w-32 shrink-0"
+                  />
+                </div>
+              </div>
+
               <!-- Fingerprint Unification -->
               <div class="flex items-center justify-between">
                 <div>
@@ -4084,10 +4178,10 @@
                 </label>
                 <div
                   class="claude-system-apikey-account-search relative"
-                  @focusin="showClaudeSystemPromptAPIKeyAccountDropdown = true"
+                  @focusin="claudeSystemPromptAPIKeyAccounts.onFocus"
                 >
                   <input
-                    v-model="claudeSystemPromptAPIKeyAccountSearch"
+                    v-model="claudeSystemPromptAPIKeyAccounts.search.value"
                     type="text"
                     class="input w-full"
                     :placeholder="
@@ -4095,22 +4189,22 @@
                         'admin.settings.gatewayForwarding.claudeSystemPromptAPIKeyAccountsPlaceholder',
                       )
                     "
-                    @input="onClaudeSystemPromptAPIKeyAccountSearchInput"
-                    @focus="onClaudeSystemPromptAPIKeyAccountSearchFocus"
+                    @input="claudeSystemPromptAPIKeyAccounts.triggerSearch"
+                    @focus="claudeSystemPromptAPIKeyAccounts.onFocus"
                   />
                   <div
                     v-if="
-                      showClaudeSystemPromptAPIKeyAccountDropdown &&
-                      claudeSystemPromptAPIKeyAccountSearchResults.length > 0
+                      claudeSystemPromptAPIKeyAccounts.showDropdown.value &&
+                      claudeSystemPromptAPIKeyAccounts.results.value.length > 0
                     "
                     class="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-gray-200 bg-white shadow-lg dark:border-dark-600 dark:bg-dark-800"
                   >
                     <button
-                      v-for="account in claudeSystemPromptAPIKeyAccountSearchResults"
+                      v-for="account in claudeSystemPromptAPIKeyAccounts.results.value"
                       :key="account.id"
                       type="button"
                       class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-700"
-                      @click="selectClaudeSystemPromptAPIKeyAccount(account)"
+                      @click="claudeSystemPromptAPIKeyAccounts.select(account)"
                     >
                       <span class="min-w-0 truncate text-gray-900 dark:text-white">
                         {{ account.name }}
@@ -4123,11 +4217,11 @@
                 </div>
 
                 <div
-                  v-if="claudeSystemPromptAPIKeySelectedAccounts.length > 0"
+                  v-if="claudeSystemPromptAPIKeyAccounts.selected.value.length > 0"
                   class="mt-2 flex flex-wrap gap-2"
                 >
                   <span
-                    v-for="account in claudeSystemPromptAPIKeySelectedAccounts"
+                    v-for="account in claudeSystemPromptAPIKeyAccounts.selected.value"
                     :key="account.id"
                     class="inline-flex max-w-full items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-700 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
                   >
@@ -4141,7 +4235,7 @@
                         )
                       "
                       @click="
-                        removeClaudeSystemPromptAPIKeyAccount(account.id)
+                        claudeSystemPromptAPIKeyAccounts.remove(account.id)
                       "
                     >
                       <Icon name="x" size="xs" />
@@ -4157,33 +4251,740 @@
                 </p>
               </div>
 
-              <!-- Anthropic Cache TTL 1h Injection -->
-              <div class="flex items-center justify-between">
-                <div>
-                  <label
-                    class="text-sm font-medium text-gray-700 dark:text-gray-300"
-                  >
-                    {{
-                      t(
-                        "admin.settings.gatewayForwarding.anthropicCacheTTL1hInjection",
-                      )
-                    }}
-                  </label>
-                  <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                    {{
-                      t(
-                        "admin.settings.gatewayForwarding.anthropicCacheTTL1hInjectionHint",
-                      )
-                    }}
-                  </p>
+              <!-- Anthropic Cache TTL Injection -->
+              <div class="space-y-3">
+                <div class="flex items-center justify-between gap-4">
+                  <div>
+                    <label
+                      class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.anthropicCacheTTL1hInjection",
+                        )
+                      }}
+                    </label>
+                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.anthropicCacheTTL1hInjectionHint",
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <Toggle
+                    v-model="form.enable_anthropic_cache_ttl_1h_injection"
+                  />
                 </div>
-                <Toggle
-                  v-model="form.enable_anthropic_cache_ttl_1h_injection"
-                />
+
+                <div
+                  v-if="form.enable_anthropic_cache_ttl_1h_injection"
+                  class="grid gap-4 md:grid-cols-[220px_minmax(0,1fr)]"
+                >
+                  <div>
+                    <label class="input-label">
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.anthropicCacheTTLTarget",
+                        )
+                      }}
+                    </label>
+                    <Select
+                      v-model="form.anthropic_cache_ttl_injection_target"
+                      :options="claudeOAuthSystemPromptCacheTTLOptions"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.anthropicCacheTTLAPIKeyAccounts",
+                        )
+                      }}
+                    </label>
+                    <div
+                      class="anthropic-cache-ttl-apikey-account-search relative"
+                      @focusin="anthropicCacheTTLAPIKeyAccounts.onFocus"
+                    >
+                      <input
+                        v-model="anthropicCacheTTLAPIKeyAccounts.search.value"
+                        type="text"
+                        class="input w-full"
+                        :placeholder="
+                          t(
+                            'admin.settings.gatewayForwarding.anthropicCacheTTLAPIKeyAccountsPlaceholder',
+                          )
+                        "
+                        @input="anthropicCacheTTLAPIKeyAccounts.triggerSearch"
+                        @focus="anthropicCacheTTLAPIKeyAccounts.onFocus"
+                      />
+                      <div
+                        v-if="
+                          anthropicCacheTTLAPIKeyAccounts.showDropdown.value &&
+                          anthropicCacheTTLAPIKeyAccounts.results.value.length > 0
+                        "
+                        class="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-gray-200 bg-white shadow-lg dark:border-dark-600 dark:bg-dark-800"
+                      >
+                        <button
+                          v-for="account in anthropicCacheTTLAPIKeyAccounts.results.value"
+                          :key="account.id"
+                          type="button"
+                          class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-700"
+                          @click="anthropicCacheTTLAPIKeyAccounts.select(account)"
+                        >
+                          <span class="min-w-0 truncate text-gray-900 dark:text-white">
+                            {{ account.name }}
+                          </span>
+                          <span class="shrink-0 text-xs text-gray-500 dark:text-gray-400">
+                            #{{ account.id }}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      v-if="anthropicCacheTTLAPIKeyAccounts.selected.value.length > 0"
+                      class="mt-2 flex flex-wrap gap-2"
+                    >
+                      <span
+                        v-for="account in anthropicCacheTTLAPIKeyAccounts.selected.value"
+                        :key="account.id"
+                        class="inline-flex max-w-full items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-700 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
+                      >
+                        <span class="truncate">{{ account.name }} #{{ account.id }}</span>
+                        <button
+                          type="button"
+                          class="text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+                          :aria-label="
+                            t(
+                              'admin.settings.gatewayForwarding.anthropicCacheTTLAPIKeyAccountsRemove',
+                            )
+                          "
+                          @click="anthropicCacheTTLAPIKeyAccounts.remove(account.id)"
+                        >
+                          <Icon name="x" size="xs" />
+                        </button>
+                      </span>
+                    </div>
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.anthropicCacheTTLAPIKeyAccountsHint",
+                        )
+                      }}
+                    </p>
+                  </div>
+                </div>
+	              </div>
+
+	              <!-- Anthropic Message ID Rewrite -->
+	              <div class="space-y-3">
+	                <div class="flex items-center justify-between gap-4">
+	                  <div>
+	                    <label
+	                      class="text-sm font-medium text-gray-700 dark:text-gray-300"
+	                    >
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicMessageIDRewrite",
+	                        )
+	                      }}
+	                    </label>
+	                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicMessageIDRewriteHint",
+	                        )
+	                      }}
+	                    </p>
+	                  </div>
+	                  <Toggle
+	                    v-model="form.enable_anthropic_message_id_rewrite"
+	                  />
+	                </div>
+
+	                <div
+	                  v-if="form.enable_anthropic_message_id_rewrite"
+	                  class="grid gap-4"
+	                >
+	                  <div>
+	                    <label
+	                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+	                    >
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicMessageIDRewriteMode",
+	                        )
+	                      }}
+	                    </label>
+	                    <div class="grid grid-cols-2 gap-2 rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
+	                      <button
+	                        type="button"
+	                        class="inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition"
+	                        :class="
+	                          form.anthropic_message_id_rewrite_mode !== 'all'
+	                            ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
+	                            : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+	                        "
+	                        @click="form.anthropic_message_id_rewrite_mode = 'selected'"
+	                      >
+	                        <Icon name="shield" size="sm" />
+	                        {{
+	                          t(
+	                            "admin.settings.gatewayForwarding.anthropicMessageIDRewriteModeSelected",
+	                          )
+	                        }}
+	                      </button>
+	                      <button
+	                        type="button"
+	                        class="inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition"
+	                        :class="
+	                          form.anthropic_message_id_rewrite_mode === 'all'
+	                            ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
+	                            : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+	                        "
+	                        @click="form.anthropic_message_id_rewrite_mode = 'all'"
+	                      >
+	                        <Icon name="globe" size="sm" />
+	                        {{
+	                          t(
+	                            "admin.settings.gatewayForwarding.anthropicMessageIDRewriteModeAll",
+	                          )
+	                        }}
+	                      </button>
+	                    </div>
+	                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicMessageIDRewriteModeHint",
+	                        )
+	                      }}
+	                    </p>
+	                  </div>
+
+	                  <div v-if="form.anthropic_message_id_rewrite_mode !== 'all'">
+	                    <label
+	                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+	                    >
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicMessageIDRewriteAPIKeyAccounts",
+	                        )
+	                      }}
+	                    </label>
+	                    <div
+	                      class="anthropic-message-id-rewrite-apikey-account-search relative"
+	                      @focusin="anthropicMessageIDRewriteAPIKeyAccounts.onFocus"
+	                    >
+	                      <input
+	                        v-model="anthropicMessageIDRewriteAPIKeyAccounts.search.value"
+	                        type="text"
+	                        class="input w-full"
+	                        :placeholder="
+	                          t(
+	                            'admin.settings.gatewayForwarding.anthropicMessageIDRewriteAPIKeyAccountsPlaceholder',
+	                          )
+	                        "
+	                        @input="anthropicMessageIDRewriteAPIKeyAccounts.triggerSearch"
+	                        @focus="anthropicMessageIDRewriteAPIKeyAccounts.onFocus"
+	                      />
+	                      <div
+	                        v-if="
+	                          anthropicMessageIDRewriteAPIKeyAccounts.showDropdown.value &&
+	                          anthropicMessageIDRewriteAPIKeyAccounts.results.value.length > 0
+	                        "
+	                        class="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-gray-200 bg-white shadow-lg dark:border-dark-600 dark:bg-dark-800"
+	                      >
+	                        <button
+	                          v-for="account in anthropicMessageIDRewriteAPIKeyAccounts.results.value"
+	                          :key="account.id"
+	                          type="button"
+	                          class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-700"
+	                          @click="anthropicMessageIDRewriteAPIKeyAccounts.select(account)"
+	                        >
+	                          <span class="min-w-0 truncate text-gray-900 dark:text-white">
+	                            {{ account.name }}
+	                          </span>
+	                          <span class="shrink-0 text-xs text-gray-500 dark:text-gray-400">
+	                            #{{ account.id }}
+	                          </span>
+	                        </button>
+	                      </div>
+	                    </div>
+
+	                    <div
+	                      v-if="anthropicMessageIDRewriteAPIKeyAccounts.selected.value.length > 0"
+	                      class="mt-2 flex flex-wrap gap-2"
+	                    >
+	                      <span
+	                        v-for="account in anthropicMessageIDRewriteAPIKeyAccounts.selected.value"
+	                        :key="account.id"
+	                        class="inline-flex max-w-full items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-700 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
+	                      >
+	                        <span class="truncate">{{ account.name }} #{{ account.id }}</span>
+	                        <button
+	                          type="button"
+	                          class="text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+	                          :aria-label="
+	                            t(
+	                              'admin.settings.gatewayForwarding.anthropicMessageIDRewriteAPIKeyAccountsRemove',
+	                            )
+	                          "
+	                          @click="anthropicMessageIDRewriteAPIKeyAccounts.remove(account.id)"
+	                        >
+	                          <Icon name="x" size="xs" />
+	                        </button>
+	                      </span>
+	                    </div>
+	                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicMessageIDRewriteAPIKeyAccountsHint",
+	                        )
+	                      }}
+	                    </p>
+	                  </div>
+	                </div>
+	              </div>
+
+	              <!-- Anthropic HTTP/1.1 Force -->
+	              <div class="space-y-3">
+	                <div class="flex items-center justify-between gap-4">
+	                  <div>
+	                    <label
+	                      class="text-sm font-medium text-gray-700 dark:text-gray-300"
+	                    >
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicForceHTTP1",
+	                        )
+	                      }}
+	                    </label>
+	                    <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicForceHTTP1Hint",
+	                        )
+	                      }}
+	                    </p>
+	                  </div>
+	                  <Toggle v-model="form.enable_anthropic_force_http1" />
+	                </div>
+
+	                <div
+	                  v-if="form.enable_anthropic_force_http1"
+	                  class="grid gap-4"
+	                >
+	                  <div>
+	                    <label
+	                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+	                    >
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicForceHTTP1Mode",
+	                        )
+	                      }}
+	                    </label>
+	                    <div class="grid grid-cols-2 gap-2 rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
+	                      <button
+	                        type="button"
+	                        class="inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition"
+	                        :class="
+	                          form.anthropic_force_http1_mode !== 'all'
+	                            ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
+	                            : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+	                        "
+	                        @click="form.anthropic_force_http1_mode = 'selected'"
+	                      >
+	                        <Icon name="shield" size="sm" />
+	                        {{
+	                          t(
+	                            "admin.settings.gatewayForwarding.anthropicForceHTTP1ModeSelected",
+	                          )
+	                        }}
+	                      </button>
+	                      <button
+	                        type="button"
+	                        class="inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition"
+	                        :class="
+	                          form.anthropic_force_http1_mode === 'all'
+	                            ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
+	                            : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+	                        "
+	                        @click="form.anthropic_force_http1_mode = 'all'"
+	                      >
+	                        <Icon name="globe" size="sm" />
+	                        {{
+	                          t(
+	                            "admin.settings.gatewayForwarding.anthropicForceHTTP1ModeAll",
+	                          )
+	                        }}
+	                      </button>
+	                    </div>
+	                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicForceHTTP1ModeHint",
+	                        )
+	                      }}
+	                    </p>
+	                  </div>
+
+	                  <div v-if="form.anthropic_force_http1_mode !== 'all'">
+	                    <label
+	                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+	                    >
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicForceHTTP1APIKeyAccounts",
+	                        )
+	                      }}
+	                    </label>
+	                    <div
+	                      class="anthropic-force-http1-apikey-account-search relative"
+	                      @focusin="anthropicForceHTTP1APIKeyAccounts.onFocus"
+	                    >
+	                      <input
+	                        v-model="anthropicForceHTTP1APIKeyAccounts.search.value"
+	                        type="text"
+	                        class="input w-full"
+	                        :placeholder="
+	                          t(
+	                            'admin.settings.gatewayForwarding.anthropicForceHTTP1APIKeyAccountsPlaceholder',
+	                          )
+	                        "
+	                        @input="anthropicForceHTTP1APIKeyAccounts.triggerSearch"
+	                        @focus="anthropicForceHTTP1APIKeyAccounts.onFocus"
+	                      />
+	                      <div
+	                        v-if="
+	                          anthropicForceHTTP1APIKeyAccounts.showDropdown.value &&
+	                          anthropicForceHTTP1APIKeyAccounts.results.value.length > 0
+	                        "
+	                        class="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-gray-200 bg-white shadow-lg dark:border-dark-600 dark:bg-dark-800"
+	                      >
+	                        <button
+	                          v-for="account in anthropicForceHTTP1APIKeyAccounts.results.value"
+	                          :key="account.id"
+	                          type="button"
+	                          class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-700"
+	                          @click="anthropicForceHTTP1APIKeyAccounts.select(account)"
+	                        >
+	                          <span class="min-w-0 truncate text-gray-900 dark:text-white">
+	                            {{ account.name }}
+	                          </span>
+	                          <span class="shrink-0 text-xs text-gray-500 dark:text-gray-400">
+	                            #{{ account.id }}
+	                          </span>
+	                        </button>
+	                      </div>
+	                    </div>
+
+	                    <div
+	                      v-if="anthropicForceHTTP1APIKeyAccounts.selected.value.length > 0"
+	                      class="mt-2 flex flex-wrap gap-2"
+	                    >
+	                      <span
+	                        v-for="account in anthropicForceHTTP1APIKeyAccounts.selected.value"
+	                        :key="account.id"
+	                        class="inline-flex max-w-full items-center gap-1 rounded-md border border-gray-200 bg-gray-50 px-2 py-1 text-xs text-gray-700 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
+	                      >
+	                        <span class="truncate">{{ account.name }} #{{ account.id }}</span>
+	                        <button
+	                          type="button"
+	                          class="text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+	                          :aria-label="
+	                            t(
+	                              'admin.settings.gatewayForwarding.anthropicForceHTTP1APIKeyAccountsRemove',
+	                            )
+	                          "
+	                          @click="anthropicForceHTTP1APIKeyAccounts.remove(account.id)"
+	                        >
+	                          <Icon name="x" size="xs" />
+	                        </button>
+	                      </span>
+	                    </div>
+	                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+	                      {{
+	                        t(
+	                          "admin.settings.gatewayForwarding.anthropicForceHTTP1APIKeyAccountsHint",
+	                        )
+	                      }}
+	                    </p>
+	                  </div>
+	                </div>
+	              </div>
+
+              <!-- Gateway Debug Capture -->
+              <div
+                :class="[
+                  'space-y-4 rounded-lg border p-4',
+                  form.gateway_debug_capture_enabled
+                    ? 'border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-950/30'
+                    : 'border-gray-200 bg-gray-50 dark:border-dark-700 dark:bg-dark-800/40',
+                ]"
+              >
+                <div class="flex items-center justify-between gap-4">
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label
+                        class="text-sm font-semibold text-gray-900 dark:text-white"
+                      >
+                        {{
+                          t(
+                            "admin.settings.gatewayForwarding.gatewayDebugCapture",
+                          )
+                        }}
+                      </label>
+                      <span
+                        v-if="form.gateway_debug_capture_enabled"
+                        class="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white"
+                      >
+                        <Icon name="exclamationTriangle" size="xs" />
+                        {{
+                          t(
+                            "admin.settings.gatewayForwarding.gatewayDebugCaptureActive",
+                          )
+                        }}
+                      </span>
+                    </div>
+                    <p
+                      :class="[
+                        'mt-1 text-xs',
+                        form.gateway_debug_capture_enabled
+                          ? 'text-red-700 dark:text-red-300'
+                          : 'text-gray-500 dark:text-gray-400',
+                      ]"
+                    >
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.gatewayDebugCaptureHint",
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <Toggle v-model="form.gateway_debug_capture_enabled" />
+                </div>
+
+                <div v-if="form.gateway_debug_capture_enabled" class="space-y-4">
+                  <div
+                    class="flex items-start gap-2 rounded-md border border-red-200 bg-white/80 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
+                  >
+                    <Icon
+                      name="exclamationTriangle"
+                      size="sm"
+                      class="mt-0.5 shrink-0"
+                    />
+                    <p>
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.gatewayDebugDanger",
+                        )
+                      }}
+                    </p>
+                  </div>
+                  <div class="border-t border-red-200 pt-4 dark:border-red-900">
+                    <div class="mb-3 flex items-center justify-between gap-3">
+                      <div>
+                        <div
+                          class="text-sm font-semibold text-gray-900 dark:text-white"
+                        >
+                          {{
+                            t(
+                              "admin.settings.gatewayForwarding.gatewayDebugRecentCaptures",
+                            )
+                          }}
+                        </div>
+                        <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                          {{
+                            t(
+                              "admin.settings.gatewayForwarding.gatewayDebugRecentCapturesHint",
+                            )
+                          }}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        :disabled="gatewayDebugCapturesLoading"
+                        @click="loadGatewayDebugCaptures"
+                      >
+                        <Icon
+                          name="refresh"
+                          size="sm"
+                          :class="gatewayDebugCapturesLoading && 'animate-spin'"
+                        />
+                        {{ t("common.refresh") }}
+                      </button>
+                    </div>
+
+                    <div
+                      v-if="gatewayDebugCapturesLoading"
+                      class="flex items-center gap-2 rounded-md border border-gray-200 bg-white px-3 py-4 text-sm text-gray-500 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-300"
+                    >
+                      <Icon name="refresh" size="sm" class="animate-spin" />
+                      {{ t("common.loading") }}
+                    </div>
+                    <div
+                      v-else-if="
+                        gatewayDebugCapturesLoaded &&
+                        gatewayDebugCaptures.length === 0
+                      "
+                      class="rounded-md border border-gray-200 bg-white px-3 py-4 text-sm text-gray-500 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-300"
+                    >
+                      {{
+                        t(
+                          "admin.settings.gatewayForwarding.gatewayDebugNoCaptures",
+                        )
+                      }}
+                    </div>
+                    <div
+                      v-else-if="gatewayDebugCaptures.length > 0"
+                      class="overflow-hidden rounded-md border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-900"
+                    >
+                      <div
+                        v-for="capture in gatewayDebugCaptures"
+                        :key="capture.id"
+                        class="border-b border-gray-100 px-3 py-3 last:border-b-0 dark:border-dark-700"
+                      >
+                        <div class="flex flex-wrap items-start justify-between gap-3">
+                          <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                              <span
+                                :class="[
+                                  'rounded-full px-2 py-0.5 text-xs font-semibold',
+                                  gatewayDebugCaptureStatusClass(
+                                    capture.status,
+                                  ),
+                                ]"
+                              >
+                                {{ capture.status || "-" }}
+                              </span>
+                              <span
+                                class="text-sm font-medium text-gray-900 dark:text-white"
+                              >
+                                {{
+                                  capture.endpoint ||
+                                  capture.path ||
+                                  capture.id
+                                }}
+                              </span>
+                              <span
+                                v-if="capture.stream"
+                                class="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-300"
+                              >
+                                stream
+                              </span>
+                              <span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-dark-300">
+                                {{ capture.capture_state }} · #{{ capture.attempt }}
+                              </span>
+                            </div>
+                            <div
+                              class="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400"
+                            >
+                              <span>
+                                {{
+                                  formatGatewayDebugCaptureTime(
+                                    capture.started_at,
+                                  )
+                                }}
+                              </span>
+                              <span>{{ capture.platform || "-" }}</span>
+                              <span>
+                                {{
+                                  capture.account_name ||
+                                  `#${capture.account_id || "-"}`
+                                }}
+                              </span>
+                              <span v-if="capture.model">
+                                {{ capture.model }}
+                              </span>
+                              <span>
+                                req
+                                {{
+                                  formatGatewayDebugCaptureBytes(
+                                    capture.request_bytes,
+                                  )
+                                }}
+                              </span>
+                              <span>
+                                res
+                                {{
+                                  formatGatewayDebugCaptureBytes(
+                                    capture.response_bytes,
+                                  )
+                                }}
+                              </span>
+                            </div>
+                            <p
+                              v-if="capture.error"
+                              class="mt-1 truncate text-xs text-red-600 dark:text-red-300"
+                            >
+                              {{ capture.error }}
+                            </p>
+                          </div>
+                          <div class="flex shrink-0 flex-wrap gap-2">
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm"
+                              @click="
+                                openGatewayDebugCapture(capture, 'request')
+                              "
+                            >
+                              <Icon name="document" size="sm" />
+                              {{
+                                t(
+                                  "admin.settings.gatewayForwarding.gatewayDebugRequest",
+                                )
+                              }}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm px-2 text-red-600 dark:text-red-400"
+                              :title="t('common.delete')"
+                              @click="deleteGatewayDebugCapture(capture)"
+                            >
+                              <Icon name="trash" size="sm" />
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm"
+                              @click="
+                                openGatewayDebugCapture(capture, 'response')
+                              "
+                            >
+                              <Icon name="eye" size="sm" />
+                              {{
+                                t(
+                                  "admin.settings.gatewayForwarding.gatewayDebugResponse",
+                                )
+                              }}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm"
+                              @click="openGatewayDebugCapture(capture, 'meta')"
+                            >
+                              <Icon name="clipboard" size="sm" />
+                              {{
+                                t(
+                                  "admin.settings.gatewayForwarding.gatewayDebugMeta",
+                                )
+                              }}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <!-- messages cache_control 改写 -->
-              <div class="flex items-center justify-between">
+	              <!-- messages cache_control 改写 -->
+	              <div class="flex items-center justify-between">
                 <div>
                   <label
                     class="text-sm font-medium text-gray-700 dark:text-gray-300"
@@ -7566,6 +8367,74 @@
         @confirm="handleAffiliateConfirm"
         @cancel="cancelAffiliateConfirm"
       />
+
+      <div
+        v-if="gatewayDebugPreview.open"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        @click.self="closeGatewayDebugPreview"
+      >
+        <div
+          class="flex max-h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg bg-white shadow-xl dark:bg-dark-900"
+        >
+          <div
+            class="flex items-center justify-between gap-4 border-b border-gray-100 px-5 py-4 dark:border-dark-700"
+          >
+            <div class="min-w-0">
+              <h3 class="truncate text-base font-semibold text-gray-900 dark:text-white">
+                {{ gatewayDebugPreview.title }}
+              </h3>
+              <p class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">
+                {{ gatewayDebugPreview.subtitle }}
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-2">
+              <button
+                v-if="gatewayDebugPreview.content"
+                type="button"
+                class="btn btn-secondary btn-sm"
+                @click="openGatewayDebugPreviewRaw"
+              >
+                <Icon name="externalLink" size="sm" />
+                {{ t("admin.settings.gatewayForwarding.gatewayDebugOpenRaw") }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm px-2"
+                @click="closeGatewayDebugPreview"
+              >
+                <Icon name="x" size="sm" />
+              </button>
+            </div>
+          </div>
+          <div class="flex flex-wrap gap-1 border-b border-gray-200 bg-gray-50 px-5 py-2 dark:border-dark-700 dark:bg-dark-800">
+            <button
+              v-for="item in gatewayDebugPreviewKinds"
+              :key="item.kind"
+              type="button"
+              class="rounded-md px-3 py-1.5 text-xs font-medium transition"
+              :class="gatewayDebugPreview.kind === item.kind
+                ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300'
+                : 'text-gray-500 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'"
+              @click="loadGatewayDebugPreviewKind(item.kind)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <div class="min-h-0 flex-1 overflow-auto bg-gray-950 p-4">
+            <div
+              v-if="gatewayDebugPreview.loading"
+              class="flex items-center gap-2 text-sm text-gray-300"
+            >
+              <Icon name="refresh" size="sm" class="animate-spin" />
+              {{ t("common.loading") }}
+            </div>
+            <pre
+              v-else
+              class="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-gray-100"
+            >{{ gatewayDebugPreview.content }}</pre>
+          </div>
+        </div>
+      </div>
     </div>
   </AppLayout>
 </template>
@@ -7595,6 +8464,8 @@ import type {
   DefaultPlatformQuotasMap,
   OAuthAccountHeaderRule,
   OpenAIFastPolicyRule,
+  GatewayDebugCaptureMeta,
+  GatewayDebugCaptureSummary,
   WeChatConnectMode,
   WebSearchEmulationConfig,
   WebSearchProviderConfig,
@@ -7632,6 +8503,7 @@ import {
   normalizeRegistrationEmailSuffixDomains,
   parseRegistrationEmailSuffixWhitelistInput,
 } from "@/utils/registrationEmailPolicy";
+import { formatBytes, formatDateTime } from "@/utils/format";
 
 const { t, locale } = useI18n();
 const appStore = useAppStore();
@@ -8130,16 +9002,7 @@ interface SimpleClaudeAPIKeyAccount {
   name: string;
 }
 
-const claudeSystemPromptAPIKeyAccountSearch = ref("");
-const claudeSystemPromptAPIKeyAccountSearchResults = ref<
-  SimpleClaudeAPIKeyAccount[]
->([]);
-const claudeSystemPromptAPIKeySelectedAccounts = ref<
-  SimpleClaudeAPIKeyAccount[]
->([]);
-const showClaudeSystemPromptAPIKeyAccountDropdown = ref(false);
-
-function parseClaudeSystemPromptAPIKeyAccountIDs(raw: string): number[] {
+function parseClaudeAPIKeyAccountIDs(raw: string): number[] {
   const trimmed = raw.trim();
   if (!trimmed) {
     return [];
@@ -8164,40 +9027,13 @@ function parseClaudeSystemPromptAPIKeyAccountIDs(raw: string): number[] {
   }
 }
 
-function serializeClaudeSystemPromptAPIKeyAccountIDs(): string {
-  return JSON.stringify(
-    claudeSystemPromptAPIKeySelectedAccounts.value.map((account) => account.id),
-  );
-}
+function useClaudeAPIKeyAccountPicker(searchKey: string) {
+  const search = ref("");
+  const results = ref<SimpleClaudeAPIKeyAccount[]>([]);
+  const selected = ref<SimpleClaudeAPIKeyAccount[]>([]);
+  const showDropdown = ref(false);
 
-async function hydrateClaudeSystemPromptAPIKeyAccounts(raw: string): Promise<void> {
-  const ids = parseClaudeSystemPromptAPIKeyAccountIDs(raw);
-  if (ids.length === 0) {
-    claudeSystemPromptAPIKeySelectedAccounts.value = [];
-    return;
-  }
-
-  const results = await Promise.allSettled(
-    ids.map((id) => adminAPI.accounts.getById(id)),
-  );
-  claudeSystemPromptAPIKeySelectedAccounts.value = results.map(
-    (result, index) => {
-      if (result.status === "fulfilled") {
-        return {
-          id: result.value.id,
-          name: result.value.name,
-        };
-      }
-      return {
-        id: ids[index],
-        name: `#${ids[index]}`,
-      };
-    },
-  );
-}
-
-const claudeSystemPromptAPIKeyAccountSearchRunner =
-  useKeyedDebouncedSearch<SimpleClaudeAPIKeyAccount[]>({
+  const runner = useKeyedDebouncedSearch<SimpleClaudeAPIKeyAccount[]>({
     delay: 300,
     search: async (keyword, { signal }) => {
       const res = await adminAPI.accounts.list(
@@ -8211,72 +9047,125 @@ const claudeSystemPromptAPIKeyAccountSearchRunner =
         },
         { signal },
       );
-      const selected = new Set(
-        claudeSystemPromptAPIKeySelectedAccounts.value.map(
-          (account) => account.id,
-        ),
-      );
+      const selectedIDs = new Set(selected.value.map((account) => account.id));
       return res.items
-        .filter((account: Account) => !selected.has(account.id))
+        .filter((account: Account) => !selectedIDs.has(account.id))
         .map((account: Account) => ({
           id: account.id,
           name: account.name,
         }));
     },
     onSuccess: (_key, result) => {
-      claudeSystemPromptAPIKeyAccountSearchResults.value = result;
+      results.value = result;
     },
     onError: () => {
-      claudeSystemPromptAPIKeyAccountSearchResults.value = [];
+      results.value = [];
     },
   });
 
-function onClaudeSystemPromptAPIKeyAccountSearchInput(): void {
-  showClaudeSystemPromptAPIKeyAccountDropdown.value = true;
-  claudeSystemPromptAPIKeyAccountSearchRunner.trigger(
-    "claude-system-apikey-accounts",
-    claudeSystemPromptAPIKeyAccountSearch.value,
-  );
-}
+  const triggerSearch = (): void => {
+    showDropdown.value = true;
+    runner.trigger(searchKey, search.value);
+  };
 
-function onClaudeSystemPromptAPIKeyAccountSearchFocus(): void {
-  showClaudeSystemPromptAPIKeyAccountDropdown.value = true;
-  if (claudeSystemPromptAPIKeyAccountSearchResults.value.length === 0) {
-    claudeSystemPromptAPIKeyAccountSearchRunner.trigger(
-      "claude-system-apikey-accounts",
-      claudeSystemPromptAPIKeyAccountSearch.value,
+  const onFocus = (): void => {
+    showDropdown.value = true;
+    if (results.value.length === 0) {
+      runner.trigger(searchKey, search.value);
+    }
+  };
+
+  const select = (account: SimpleClaudeAPIKeyAccount): void => {
+    if (!selected.value.some((item) => item.id === account.id)) {
+      selected.value.push(account);
+    }
+    search.value = "";
+    results.value = [];
+    showDropdown.value = false;
+  };
+
+  const remove = (accountID: number): void => {
+    selected.value = selected.value.filter((account) => account.id !== accountID);
+  };
+
+  const serialize = (): string => JSON.stringify(selected.value.map((account) => account.id));
+
+  const hydrate = async (raw: string): Promise<void> => {
+    const ids = parseClaudeAPIKeyAccountIDs(raw);
+    if (ids.length === 0) {
+      selected.value = [];
+      return;
+    }
+
+    const hydrated = await Promise.allSettled(
+      ids.map((id) => adminAPI.accounts.getById(id)),
     );
-  }
+    selected.value = hydrated.map((result, index) => {
+      if (result.status === "fulfilled") {
+        return {
+          id: result.value.id,
+          name: result.value.name,
+        };
+      }
+      return {
+        id: ids[index],
+        name: `#${ids[index]}`,
+      };
+    });
+  };
+
+  const hide = (): void => {
+    showDropdown.value = false;
+  };
+
+  const clearAll = (): void => {
+    runner.clearAll();
+  };
+
+  return {
+    search,
+    results,
+    selected,
+    showDropdown,
+    triggerSearch,
+    onFocus,
+    select,
+    remove,
+    serialize,
+    hydrate,
+    hide,
+    clearAll,
+  };
 }
 
-function selectClaudeSystemPromptAPIKeyAccount(
-  account: SimpleClaudeAPIKeyAccount,
-): void {
-  if (
-    !claudeSystemPromptAPIKeySelectedAccounts.value.some(
-      (item) => item.id === account.id,
-    )
-  ) {
-    claudeSystemPromptAPIKeySelectedAccounts.value.push(account);
-  }
-  claudeSystemPromptAPIKeyAccountSearch.value = "";
-  claudeSystemPromptAPIKeyAccountSearchResults.value = [];
-  showClaudeSystemPromptAPIKeyAccountDropdown.value = false;
-}
-
-function removeClaudeSystemPromptAPIKeyAccount(accountID: number): void {
-  claudeSystemPromptAPIKeySelectedAccounts.value =
-    claudeSystemPromptAPIKeySelectedAccounts.value.filter(
-      (account) => account.id !== accountID,
-    );
-}
+const claudeSystemPromptAPIKeyAccounts = useClaudeAPIKeyAccountPicker(
+  "claude-system-apikey-accounts",
+);
+const anthropicCacheTTLAPIKeyAccounts = useClaudeAPIKeyAccountPicker(
+  "anthropic-cache-ttl-apikey-accounts",
+);
+const anthropicMessageIDRewriteAPIKeyAccounts = useClaudeAPIKeyAccountPicker(
+  "anthropic-message-id-rewrite-apikey-accounts",
+);
+const anthropicForceHTTP1APIKeyAccounts = useClaudeAPIKeyAccountPicker(
+  "anthropic-force-http1-apikey-accounts",
+);
 
 function handleClaudeSystemPromptAPIKeyAccountClickOutside(
   event: MouseEvent,
 ): void {
   const target = event.target as HTMLElement | null;
   if (!target?.closest(".claude-system-apikey-account-search")) {
-    showClaudeSystemPromptAPIKeyAccountDropdown.value = false;
+    claudeSystemPromptAPIKeyAccounts.hide();
+  }
+  if (!target?.closest(".anthropic-cache-ttl-apikey-account-search")) {
+    anthropicCacheTTLAPIKeyAccounts.hide();
+  }
+  if (!target?.closest(".anthropic-message-id-rewrite-apikey-account-search")) {
+    anthropicMessageIDRewriteAPIKeyAccounts.hide();
+  }
+  if (!target?.closest(".anthropic-force-http1-apikey-account-search")) {
+    anthropicForceHTTP1APIKeyAccounts.hide();
   }
 }
 
@@ -9128,6 +10017,10 @@ const form = reactive<SettingsForm>({
   allow_ungrouped_key_scheduling: false,
   openai_advanced_scheduler_enabled: false,
   // Gateway forwarding behavior
+  messages_stream_first_byte_timeout_enabled: false,
+  messages_stream_first_byte_timeout_seconds: 0,
+  messages_non_stream_first_byte_timeout_enabled: false,
+  messages_non_stream_first_byte_timeout_seconds: 0,
   enable_fingerprint_unification: true,
   enable_metadata_passthrough: false,
   enable_cch_signing: false,
@@ -9136,6 +10029,15 @@ const form = reactive<SettingsForm>({
   claude_oauth_system_prompt_blocks: defaultClaudeOAuthSystemPromptBlocks,
   claude_oauth_system_prompt_injection_api_key_account_ids: "[]",
   enable_anthropic_cache_ttl_1h_injection: false,
+  anthropic_cache_ttl_injection_target: "1h",
+  anthropic_cache_ttl_injection_api_key_account_ids: "[]",
+  enable_anthropic_message_id_rewrite: false,
+  anthropic_message_id_rewrite_mode: "selected",
+  anthropic_message_id_rewrite_api_key_account_ids: "[]",
+  enable_anthropic_force_http1: false,
+  anthropic_force_http1_mode: "selected",
+  anthropic_force_http1_api_key_account_ids: "[]",
+  gateway_debug_capture_enabled: false,
   rewrite_message_cache_control: false,
   antigravity_user_agent_version: "",
   openai_codex_user_agent: "",
@@ -9162,6 +10064,165 @@ const form = reactive<SettingsForm>({
   // Allow user view error requests
   allow_user_view_error_requests: false,
 });
+
+type GatewayDebugPreviewKind =
+  | "request_headers"
+  | "request"
+  | "response_headers"
+  | "response"
+  | "meta";
+
+const gatewayDebugCaptures = ref<GatewayDebugCaptureSummary[]>([]);
+const gatewayDebugCapturesLoading = ref(false);
+const gatewayDebugCapturesLoaded = ref(false);
+const gatewayDebugPreview = reactive({
+  open: false,
+  loading: false,
+  kind: "request" as GatewayDebugPreviewKind,
+  title: "",
+  subtitle: "",
+  content: "",
+  capture: null as GatewayDebugCaptureSummary | null,
+});
+
+const gatewayDebugPreviewKinds = computed(() => [
+  { kind: "request_headers" as const, label: t("admin.settings.gatewayForwarding.gatewayDebugRequestHeaders") },
+  { kind: "request" as const, label: t("admin.settings.gatewayForwarding.gatewayDebugRequestBody") },
+  { kind: "response_headers" as const, label: t("admin.settings.gatewayForwarding.gatewayDebugResponseHeaders") },
+  { kind: "response" as const, label: t("admin.settings.gatewayForwarding.gatewayDebugResponseBody") },
+  { kind: "meta" as const, label: t("admin.settings.gatewayForwarding.gatewayDebugMeta") },
+]);
+
+
+function formatGatewayDebugCaptureTime(value?: string | null): string {
+  return value ? formatDateTime(value) || "-" : "-";
+}
+
+function formatGatewayDebugCaptureBytes(value: number | undefined): string {
+  return formatBytes(Math.max(0, Number(value) || 0), 1);
+}
+
+function gatewayDebugCaptureStatusClass(status?: number): string {
+  if (!status) {
+    return "bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-dark-300";
+  }
+  if (status >= 200 && status < 400) {
+    return "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300";
+  }
+  if (status >= 400 && status < 500) {
+    return "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300";
+  }
+  return "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300";
+}
+
+function gatewayDebugCaptureSubtitle(
+  capture: GatewayDebugCaptureSummary | GatewayDebugCaptureMeta,
+): string {
+  const endpoint = capture.endpoint || capture.path || "";
+  const account = capture.account_name
+    ? `${capture.account_name} #${capture.account_id || "-"}`
+    : `#${capture.account_id || "-"}`;
+  return `${capture.method || "POST"} ${endpoint} | ${capture.platform || "-"} | ${account}`;
+}
+
+async function loadGatewayDebugCaptures(): Promise<void> {
+  gatewayDebugCapturesLoading.value = true;
+  try {
+    const resp = await adminAPI.settings.listGatewayDebugCaptures(50);
+    gatewayDebugCaptures.value = resp.items || [];
+    gatewayDebugCapturesLoaded.value = true;
+  } catch (error: unknown) {
+    appStore.showError(extractApiErrorMessage(error, t("common.error")));
+  } finally {
+    gatewayDebugCapturesLoading.value = false;
+  }
+}
+
+async function openGatewayDebugCapture(
+  capture: GatewayDebugCaptureSummary,
+  kind: GatewayDebugPreviewKind,
+): Promise<void> {
+  gatewayDebugPreview.open = true;
+  gatewayDebugPreview.capture = capture;
+  gatewayDebugPreview.subtitle = gatewayDebugCaptureSubtitle(capture);
+  await loadGatewayDebugPreviewKind(kind);
+}
+
+async function loadGatewayDebugPreviewKind(
+  kind: GatewayDebugPreviewKind,
+): Promise<void> {
+  const capture = gatewayDebugPreview.capture;
+  if (!capture) return;
+  gatewayDebugPreview.loading = true;
+  gatewayDebugPreview.kind = kind;
+  gatewayDebugPreview.content = "";
+  gatewayDebugPreview.title = gatewayDebugPreviewKinds.value.find(
+    (item) => item.kind === kind,
+  )?.label || "";
+  try {
+    if (kind === "meta" || kind.endsWith("_headers")) {
+      const meta = await adminAPI.settings.getGatewayDebugCaptureMeta(
+        capture.id,
+      );
+      gatewayDebugPreview.subtitle = gatewayDebugCaptureSubtitle(meta);
+      const content = kind === "request_headers"
+        ? meta.request_headers || {}
+        : kind === "response_headers"
+          ? meta.response_headers || {}
+          : meta;
+      gatewayDebugPreview.content = JSON.stringify(content, null, 2);
+    } else {
+      gatewayDebugPreview.content =
+        await adminAPI.settings.getGatewayDebugCaptureBody(
+          capture.id,
+          kind as "request" | "response",
+        );
+    }
+  } catch (error: unknown) {
+    gatewayDebugPreview.content = extractApiErrorMessage(
+      error,
+      t("common.error"),
+    );
+  } finally {
+    gatewayDebugPreview.loading = false;
+  }
+}
+
+async function deleteGatewayDebugCapture(
+  capture: GatewayDebugCaptureSummary,
+): Promise<void> {
+  if (!window.confirm(t("admin.settings.gatewayForwarding.gatewayDebugDeleteConfirm"))) {
+    return;
+  }
+  try {
+    await adminAPI.settings.deleteGatewayDebugCapture(capture.id);
+    gatewayDebugCaptures.value = gatewayDebugCaptures.value.filter(
+      (item) => item.id !== capture.id,
+    );
+    if (gatewayDebugPreview.capture?.id === capture.id) {
+      closeGatewayDebugPreview();
+    }
+  } catch (error: unknown) {
+    appStore.showError(extractApiErrorMessage(error, t("common.error")));
+  }
+}
+
+function openGatewayDebugPreviewRaw(): void {
+  const type =
+    gatewayDebugPreview.kind === "response"
+      ? "text/plain;charset=utf-8"
+      : "application/json;charset=utf-8";
+  const blob = new Blob([gatewayDebugPreview.content], { type });
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener");
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function closeGatewayDebugPreview(): void {
+  gatewayDebugPreview.open = false;
+  gatewayDebugPreview.loading = false;
+  gatewayDebugPreview.capture = null;
+}
 
 const authSourceDefaults = reactive<AuthSourceDefaultsState>(
   buildAuthSourceDefaultsState({}),
@@ -9775,8 +10836,33 @@ async function loadSettings() {
     if (!form.claude_oauth_system_prompt_injection_api_key_account_ids?.trim()) {
       form.claude_oauth_system_prompt_injection_api_key_account_ids = "[]";
     }
-    await hydrateClaudeSystemPromptAPIKeyAccounts(
+    await claudeSystemPromptAPIKeyAccounts.hydrate(
       form.claude_oauth_system_prompt_injection_api_key_account_ids,
+    );
+    if (!form.anthropic_cache_ttl_injection_target?.trim()) {
+      form.anthropic_cache_ttl_injection_target = "1h";
+    }
+    if (!form.anthropic_cache_ttl_injection_api_key_account_ids?.trim()) {
+      form.anthropic_cache_ttl_injection_api_key_account_ids = "[]";
+    }
+    await anthropicCacheTTLAPIKeyAccounts.hydrate(
+      form.anthropic_cache_ttl_injection_api_key_account_ids,
+    );
+    form.anthropic_message_id_rewrite_mode =
+      form.anthropic_message_id_rewrite_mode === "all" ? "all" : "selected";
+    if (!form.anthropic_message_id_rewrite_api_key_account_ids?.trim()) {
+      form.anthropic_message_id_rewrite_api_key_account_ids = "[]";
+    }
+    await anthropicMessageIDRewriteAPIKeyAccounts.hydrate(
+      form.anthropic_message_id_rewrite_api_key_account_ids,
+    );
+    form.anthropic_force_http1_mode =
+      form.anthropic_force_http1_mode === "all" ? "all" : "selected";
+    if (!form.anthropic_force_http1_api_key_account_ids?.trim()) {
+      form.anthropic_force_http1_api_key_account_ids = "[]";
+    }
+    await anthropicForceHTTP1APIKeyAccounts.hydrate(
+      form.anthropic_force_http1_api_key_account_ids,
     );
     if (!form.oauth_account_header_rules?.trim()) {
       form.oauth_account_header_rules = "[]";
@@ -9977,6 +11063,43 @@ function findDuplicateDefaultSubscription(
 async function saveSettings() {
   saving.value = true;
   try {
+    const streamFirstByteTimeoutSeconds = Number(
+      form.messages_stream_first_byte_timeout_seconds,
+    );
+    if (
+      form.messages_stream_first_byte_timeout_enabled &&
+      (!Number.isInteger(streamFirstByteTimeoutSeconds) ||
+        streamFirstByteTimeoutSeconds <= 0)
+    ) {
+      appStore.showError(
+        t("admin.settings.gatewayForwarding.streamFirstByteTimeoutRequired"),
+      );
+      return;
+    }
+    const nonStreamFirstByteTimeoutSeconds = Number(
+      form.messages_non_stream_first_byte_timeout_seconds,
+    );
+    if (
+      form.messages_non_stream_first_byte_timeout_enabled &&
+      (!Number.isInteger(nonStreamFirstByteTimeoutSeconds) ||
+        nonStreamFirstByteTimeoutSeconds <= 0)
+    ) {
+      appStore.showError(
+        t("admin.settings.gatewayForwarding.nonStreamFirstByteTimeoutRequired"),
+      );
+      return;
+    }
+    form.messages_stream_first_byte_timeout_seconds =
+      Number.isInteger(streamFirstByteTimeoutSeconds) &&
+      streamFirstByteTimeoutSeconds >= 0
+        ? streamFirstByteTimeoutSeconds
+        : 0;
+    form.messages_non_stream_first_byte_timeout_seconds =
+      Number.isInteger(nonStreamFirstByteTimeoutSeconds) &&
+      nonStreamFirstByteTimeoutSeconds >= 0
+        ? nonStreamFirstByteTimeoutSeconds
+        : 0;
+
     const normalizedTableDefaultPageSize = Math.floor(
       Number(form.table_default_page_size),
     );
@@ -10120,9 +11243,25 @@ async function saveSettings() {
     form.claude_oauth_system_prompt_blocks =
       claudeOAuthSystemPromptBlocksJSON;
     const claudeSystemPromptAPIKeyAccountIDsJSON =
-      serializeClaudeSystemPromptAPIKeyAccountIDs();
+      claudeSystemPromptAPIKeyAccounts.serialize();
     form.claude_oauth_system_prompt_injection_api_key_account_ids =
       claudeSystemPromptAPIKeyAccountIDsJSON;
+    const anthropicCacheTTLAPIKeyAccountIDsJSON =
+      anthropicCacheTTLAPIKeyAccounts.serialize();
+    form.anthropic_cache_ttl_injection_api_key_account_ids =
+      anthropicCacheTTLAPIKeyAccountIDsJSON;
+    const anthropicMessageIDRewriteAPIKeyAccountIDsJSON =
+      anthropicMessageIDRewriteAPIKeyAccounts.serialize();
+    form.anthropic_message_id_rewrite_api_key_account_ids =
+      anthropicMessageIDRewriteAPIKeyAccountIDsJSON;
+    form.anthropic_message_id_rewrite_mode =
+      form.anthropic_message_id_rewrite_mode === "all" ? "all" : "selected";
+    form.anthropic_force_http1_mode =
+      form.anthropic_force_http1_mode === "all" ? "all" : "selected";
+    const anthropicForceHTTP1APIKeyAccountIDsJSON =
+      anthropicForceHTTP1APIKeyAccounts.serialize();
+    form.anthropic_force_http1_api_key_account_ids =
+      anthropicForceHTTP1APIKeyAccountIDsJSON;
     const oauthAccountHeaderRulesJSON =
       serializeOAuthAccountHeaderRulesForSave();
     if (oauthAccountHeaderRulesJSON === null) {
@@ -10279,6 +11418,14 @@ async function saveSettings() {
       min_claude_code_version: form.min_claude_code_version,
       max_claude_code_version: form.max_claude_code_version,
       allow_ungrouped_key_scheduling: form.allow_ungrouped_key_scheduling,
+      messages_stream_first_byte_timeout_enabled:
+        form.messages_stream_first_byte_timeout_enabled,
+      messages_stream_first_byte_timeout_seconds:
+        form.messages_stream_first_byte_timeout_seconds,
+      messages_non_stream_first_byte_timeout_enabled:
+        form.messages_non_stream_first_byte_timeout_enabled,
+      messages_non_stream_first_byte_timeout_seconds:
+        form.messages_non_stream_first_byte_timeout_seconds,
       enable_fingerprint_unification: form.enable_fingerprint_unification,
       enable_metadata_passthrough: form.enable_metadata_passthrough,
       enable_cch_signing: form.enable_cch_signing,
@@ -10292,6 +11439,21 @@ async function saveSettings() {
         claudeSystemPromptAPIKeyAccountIDsJSON,
       enable_anthropic_cache_ttl_1h_injection:
         form.enable_anthropic_cache_ttl_1h_injection,
+      anthropic_cache_ttl_injection_target:
+        form.anthropic_cache_ttl_injection_target || "1h",
+      anthropic_cache_ttl_injection_api_key_account_ids:
+        anthropicCacheTTLAPIKeyAccountIDsJSON,
+      enable_anthropic_message_id_rewrite:
+        form.enable_anthropic_message_id_rewrite,
+      anthropic_message_id_rewrite_mode:
+        form.anthropic_message_id_rewrite_mode,
+      anthropic_message_id_rewrite_api_key_account_ids:
+        anthropicMessageIDRewriteAPIKeyAccountIDsJSON,
+      enable_anthropic_force_http1: form.enable_anthropic_force_http1,
+      anthropic_force_http1_mode: form.anthropic_force_http1_mode,
+      anthropic_force_http1_api_key_account_ids:
+        anthropicForceHTTP1APIKeyAccountIDsJSON,
+      gateway_debug_capture_enabled: form.gateway_debug_capture_enabled,
       rewrite_message_cache_control: form.rewrite_message_cache_control,
       antigravity_user_agent_version:
         form.antigravity_user_agent_version?.trim() || "",
@@ -11289,7 +12451,10 @@ onUnmounted(() => {
     "click",
     handleClaudeSystemPromptAPIKeyAccountClickOutside,
   );
-  claudeSystemPromptAPIKeyAccountSearchRunner.clearAll();
+  claudeSystemPromptAPIKeyAccounts.clearAll();
+  anthropicCacheTTLAPIKeyAccounts.clearAll();
+  anthropicMessageIDRewriteAPIKeyAccounts.clearAll();
+  anthropicForceHTTP1APIKeyAccounts.clearAll();
 });
 
 // =========================

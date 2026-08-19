@@ -101,6 +101,9 @@ func RegisterAdminRoutes(
 		// 风控中心
 		registerContentModerationRoutes(admin, h)
 
+		// 网关调试采集
+		registerGatewayDebugCaptureRoutes(admin, h)
+
 		// 邀请返利（专属用户管理）
 		registerAffiliateRoutes(admin, h)
 	}
@@ -125,6 +128,17 @@ func registerContentModerationRoutes(admin *gin.RouterGroup, h *handler.Handlers
 		risk.POST("/users/:user_id/unban", h.Admin.ContentModeration.UnbanUser)
 		risk.DELETE("/hashes", h.Admin.ContentModeration.DeleteFlaggedHash)
 		risk.DELETE("/hashes/all", h.Admin.ContentModeration.ClearFlaggedHashes)
+	}
+}
+
+func registerGatewayDebugCaptureRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	debug := admin.Group("/gateway-debug/captures")
+	{
+		debug.GET("", h.Admin.GatewayDebugCapture.List)
+		debug.GET("/:id/meta", h.Admin.GatewayDebugCapture.GetMeta)
+		debug.GET("/:id/request", h.Admin.GatewayDebugCapture.GetRequestBody)
+		debug.GET("/:id/response", h.Admin.GatewayDebugCapture.GetResponseBody)
+		debug.DELETE("/:id", h.Admin.GatewayDebugCapture.Delete)
 	}
 }
 
@@ -299,6 +313,7 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		accounts.POST("/sync/crs", h.Admin.Account.SyncFromCRS)
 		accounts.POST("/sync/crs/preview", h.Admin.Account.PreviewFromCRS)
 		accounts.PUT("/:id", h.Admin.Account.Update)
+		accounts.PATCH("/:id/debug-capture", h.Admin.Account.UpdateDebugCapture)
 		accounts.DELETE("/:id", h.Admin.Account.Delete)
 		accounts.POST("/:id/test", h.Admin.Account.Test)
 		accounts.POST("/:id/recover-state", h.Admin.Account.RecoverState)

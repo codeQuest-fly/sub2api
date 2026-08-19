@@ -37,6 +37,7 @@ type AdminHandlers struct {
 	Payment                *admin.PaymentHandler
 	Affiliate              *admin.AffiliateHandler
 	Compliance             *admin.ComplianceHandler
+	GatewayDebugCapture    *admin.GatewayDebugCaptureHandler
 }
 
 // Handlers contains all HTTP handlers

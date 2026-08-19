@@ -19,3 +19,10 @@ func TestWithHTTPUpstreamProfile_OpenAI(t *testing.T) {
 		t.Fatalf("expected profile %q, got %q", HTTPUpstreamProfileOpenAI, profile)
 	}
 }
+
+func TestWithHTTPUpstreamProfile_AnthropicHTTP1(t *testing.T) {
+	ctx := WithHTTPUpstreamProfile(context.TODO(), HTTPUpstreamProfileAnthropicHTTP1)
+	if profile := HTTPUpstreamProfileFromContext(ctx); profile != HTTPUpstreamProfileAnthropicHTTP1 {
+		t.Fatalf("expected profile %q, got %q", HTTPUpstreamProfileAnthropicHTTP1, profile)
+	}
+}

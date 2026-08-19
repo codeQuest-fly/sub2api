@@ -689,6 +689,8 @@ type GatewayConfig struct {
 	// 等待上游响应头的超时时间（秒），0表示无超时
 	// 注意：这不影响流式数据传输，只控制等待响应头的时间
 	ResponseHeaderTimeout int `mapstructure:"response_header_timeout"`
+	// MessagesFirstByteTimeout: /v1/messages 从发起上游请求到响应体首字节的超时时间（秒），0表示禁用
+	MessagesFirstByteTimeout int `mapstructure:"messages_first_byte_timeout"`
 	// OpenAIResponseHeaderTimeout: OpenAI/Codex 上游等待响应头的超时时间（秒），0表示无超时
 	// OpenAI/Codex 请求可能在上游排队较久；默认不使用通用响应头超时截断。
 	OpenAIResponseHeaderTimeout int `mapstructure:"openai_response_header_timeout"`
@@ -700,6 +702,8 @@ type GatewayConfig struct {
 	ProxyProbeResponseReadMaxBytes int64 `mapstructure:"proxy_probe_response_read_max_bytes"`
 	// Gemini 上游响应头调试日志开关（默认关闭，避免高频日志开销）
 	GeminiDebugResponseHeaders bool `mapstructure:"gemini_debug_response_headers"`
+	// DebugCapture: 单账号网关调试采集的本地存储与清理策略。
+	DebugCapture GatewayDebugCaptureConfig `mapstructure:"debug_capture"`
 	// ConnectionPoolIsolation: 上游连接池隔离策略（proxy/account/account_proxy）
 	ConnectionPoolIsolation string `mapstructure:"connection_pool_isolation"`
 	// ForceCodexCLI: 强制将 OpenAI `/v1/responses` 请求按 Codex CLI 处理。
@@ -799,6 +803,14 @@ type GatewayConfig struct {
 	// UserMessageQueue: 用户消息串行队列配置
 	// 对 role:"user" 的真实用户消息实施账号级串行化 + RPM 自适应延迟
 	UserMessageQueue UserMessageQueueConfig `mapstructure:"user_message_queue"`
+}
+
+type GatewayDebugCaptureConfig struct {
+	BaseDir                string `mapstructure:"base_dir"`
+	MaxBodyBytes           int64  `mapstructure:"max_body_bytes"`
+	MaxTotalBytes          int64  `mapstructure:"max_total_bytes"`
+	RetentionHours         int    `mapstructure:"retention_hours"`
+	CleanupIntervalMinutes int    `mapstructure:"cleanup_interval_minutes"`
 }
 
 // GatewayOpenAIHTTP2Config OpenAI HTTP 上游协议配置。
@@ -1811,6 +1823,7 @@ func setDefaults() {
 
 	// Gateway
 	viper.SetDefault("gateway.response_header_timeout", 600) // 600秒(10分钟)等待上游响应头，LLM高负载时可能排队较久
+	viper.SetDefault("gateway.messages_first_byte_timeout", 0)
 	viper.SetDefault("gateway.openai_response_header_timeout", 0)
 	viper.SetDefault("gateway.log_upstream_error_body", true)
 	viper.SetDefault("gateway.log_upstream_error_body_max_bytes", 2048)
@@ -1887,6 +1900,11 @@ func setDefaults() {
 	viper.SetDefault("gateway.upstream_response_read_max_bytes", DefaultUpstreamResponseReadMaxBytes)
 	viper.SetDefault("gateway.proxy_probe_response_read_max_bytes", int64(1024*1024))
 	viper.SetDefault("gateway.gemini_debug_response_headers", false)
+	viper.SetDefault("gateway.debug_capture.base_dir", "data/gateway-debug")
+	viper.SetDefault("gateway.debug_capture.max_body_bytes", int64(64*1024*1024))
+	viper.SetDefault("gateway.debug_capture.max_total_bytes", int64(1024*1024*1024))
+	viper.SetDefault("gateway.debug_capture.retention_hours", 24)
+	viper.SetDefault("gateway.debug_capture.cleanup_interval_minutes", 10)
 	viper.SetDefault("gateway.connection_pool_isolation", ConnectionPoolIsolationAccountProxy)
 	// HTTP 上游连接池配置（针对 5000+ 并发用户优化）
 	viper.SetDefault("gateway.max_idle_conns", 2560)          // 最大空闲连接总数（高并发场景可调大）
@@ -2445,6 +2463,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.ResponseHeaderTimeout < 0 {
 		return fmt.Errorf("gateway.response_header_timeout must be non-negative")
+	}
+	if c.Gateway.MessagesFirstByteTimeout < 0 {
+		return fmt.Errorf("gateway.messages_first_byte_timeout must be non-negative")
 	}
 	if c.Gateway.OpenAIResponseHeaderTimeout < 0 {
 		return fmt.Errorf("gateway.openai_response_header_timeout must be non-negative")

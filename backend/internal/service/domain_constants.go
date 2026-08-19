@@ -415,6 +415,16 @@ const (
 	SettingKeyBackendModeEnabled = "backend_mode_enabled"
 
 	// Gateway Forwarding Behavior
+	// SettingKeyMessagesFirstByteTimeout 是旧版单一 /v1/messages 首字节超时配置，仅用于兼容回退。
+	SettingKeyMessagesFirstByteTimeout = "messages_first_byte_timeout"
+	// SettingKeyMessagesStreamFirstByteTimeoutEnabled 是否启用流式 /v1/messages 首字节超时。
+	SettingKeyMessagesStreamFirstByteTimeoutEnabled = "messages_stream_first_byte_timeout_enabled"
+	// SettingKeyMessagesStreamFirstByteTimeoutSeconds 流式 /v1/messages 首字节超时秒数。
+	SettingKeyMessagesStreamFirstByteTimeoutSeconds = "messages_stream_first_byte_timeout_seconds"
+	// SettingKeyMessagesNonStreamFirstByteTimeoutEnabled 是否启用非流式 /v1/messages 首字节超时。
+	SettingKeyMessagesNonStreamFirstByteTimeoutEnabled = "messages_non_stream_first_byte_timeout_enabled"
+	// SettingKeyMessagesNonStreamFirstByteTimeoutSeconds 非流式 /v1/messages 首字节超时秒数。
+	SettingKeyMessagesNonStreamFirstByteTimeoutSeconds = "messages_non_stream_first_byte_timeout_seconds"
 	// SettingKeyEnableFingerprintUnification 是否统一 OAuth 账号的 X-Stainless-* 指纹头（默认 true）
 	SettingKeyEnableFingerprintUnification = "enable_fingerprint_unification"
 	// SettingKeyEnableMetadataPassthrough 是否透传客户端原始 metadata.user_id（默认 false）
@@ -429,8 +439,25 @@ const (
 	SettingKeyClaudeOAuthSystemPromptBlocks = "claude_oauth_system_prompt_blocks"
 	// SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs 额外启用 Claude system blocks 注入的 Anthropic API Key 账号 ID 数组（JSON）。
 	SettingKeyClaudeOAuthSystemPromptInjectionAPIKeyAccountIDs = "claude_oauth_system_prompt_injection_api_key_account_ids"
-	// SettingKeyEnableAnthropicCacheTTL1hInjection 是否对 Anthropic OAuth/SetupToken 请求体注入 1h cache_control ttl（默认 false）
+	// SettingKeyEnableAnthropicCacheTTL1hInjection 是否对 Anthropic 请求体注入 cache_control ttl（默认 false）。
+	// 历史字段名保留 1h 以兼容旧配置；实际注入目标由 SettingKeyAnthropicCacheTTLInjectionTarget 控制。
 	SettingKeyEnableAnthropicCacheTTL1hInjection = "enable_anthropic_cache_ttl_1h_injection"
+	// SettingKeyAnthropicCacheTTLInjectionTarget Anthropic cache_control ttl 注入目标（5m / 1h，默认 1h）
+	SettingKeyAnthropicCacheTTLInjectionTarget = "anthropic_cache_ttl_injection_target"
+	// SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs 额外启用 cache_control ttl 注入的 Anthropic API Key 账号 ID 数组（JSON）。
+	SettingKeyAnthropicCacheTTLInjectionAPIKeyAccountIDs = "anthropic_cache_ttl_injection_api_key_account_ids"
+	// SettingKeyEnableAnthropicMessageIDRewrite 是否将 /v1/messages 响应 ID 改写为 Anthropic 官方 API Key 格式（默认 false）。
+	SettingKeyEnableAnthropicMessageIDRewrite = "enable_anthropic_message_id_rewrite"
+	// SettingKeyAnthropicMessageIDRewriteMode 消息 ID 改写生效模式（selected / all，默认 selected）。
+	SettingKeyAnthropicMessageIDRewriteMode = "anthropic_message_id_rewrite_mode"
+	// SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs 启用消息 ID 改写的 Anthropic API Key 账号 ID 数组（JSON）。
+	SettingKeyAnthropicMessageIDRewriteAPIKeyAccountIDs = "anthropic_message_id_rewrite_api_key_account_ids"
+	// SettingKeyEnableAnthropicForceHTTP1 是否强制 Anthropic API Key 上游使用 HTTP/1.1（默认 false）。
+	SettingKeyEnableAnthropicForceHTTP1 = "enable_anthropic_force_http1"
+	// SettingKeyAnthropicForceHTTP1Mode Anthropic API Key 强制 HTTP/1.1 生效模式（selected / all，默认 selected）。
+	SettingKeyAnthropicForceHTTP1Mode = "anthropic_force_http1_mode"
+	// SettingKeyAnthropicForceHTTP1APIKeyAccountIDs 启用强制 HTTP/1.1 的 Anthropic API Key 账号 ID 数组（JSON）。
+	SettingKeyAnthropicForceHTTP1APIKeyAccountIDs = "anthropic_force_http1_api_key_account_ids"
 	// SettingKeyRewriteMessageCacheControl 是否改写 messages[*].content[*].cache_control（默认 false）
 	SettingKeyRewriteMessageCacheControl = "rewrite_message_cache_control"
 	// SettingKeyAntigravityUserAgentVersion Antigravity 上游 User-Agent 版本号（空值使用环境变量/默认值）
@@ -452,6 +479,14 @@ const (
 	SettingKeyResponseBodyReplaceRules = "response_body_replace_rules"
 	// SettingKeyResponseSSEReplaceRules 流式 SSE data JSON 转发给客户端前需要执行的字段替换规则。
 	SettingKeyResponseSSEReplaceRules = "response_sse_replace_rules"
+	// SettingKeyGatewayDebugCaptureEnabled 是否开启网关调试采集（默认 false）。
+	SettingKeyGatewayDebugCaptureEnabled = "gateway_debug_capture_enabled"
+	// SettingKeyGatewayDebugCaptureAccountIDs 网关调试采集命中的账号 ID 数组（JSON）。
+	SettingKeyGatewayDebugCaptureAccountIDs = "gateway_debug_capture_account_ids"
+	// SettingKeyGatewayDebugCaptureGroupIDs 网关调试采集命中的分组 ID 数组（JSON）。
+	SettingKeyGatewayDebugCaptureGroupIDs = "gateway_debug_capture_group_ids"
+	// SettingKeyGatewayDebugCapturePlatforms 网关调试采集命中的平台数组（JSON，anthropic/openai）。
+	SettingKeyGatewayDebugCapturePlatforms = "gateway_debug_capture_platforms"
 
 	// 余额不足提醒
 	SettingKeyBalanceLowNotifyEnabled     = "balance_low_notify_enabled"      // 全局开关

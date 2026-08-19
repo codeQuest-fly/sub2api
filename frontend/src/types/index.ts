@@ -849,6 +849,7 @@ export interface Account {
   auto_pause_on_expired: boolean
   created_at: string
   updated_at: string
+  debug_capture_enabled?: boolean
   proxy?: Proxy
   group_ids?: number[] // Groups this account belongs to
   groups?: Group[] // Preloaded group objects
@@ -888,7 +889,7 @@ export interface Account {
   // 启用后将在15分钟内固定 metadata.user_id 中的 session ID
   session_id_masking_enabled?: boolean | null
 
-  // 缓存 TTL 强制替换（仅 Anthropic OAuth/SetupToken 账号有效）
+  // 缓存 TTL 强制替换（Anthropic OAuth/SetupToken/APIKey 账号有效）
   cache_ttl_override_enabled?: boolean | null
   cache_ttl_override_target?: string | null
 

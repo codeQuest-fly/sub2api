@@ -146,6 +146,11 @@ export async function update(id: number, updates: UpdateAccountRequest): Promise
   return data
 }
 
+export async function updateDebugCapture(id: number, enabled: boolean): Promise<Account> {
+  const { data } = await apiClient.patch<Account>(`/admin/accounts/${id}/debug-capture`, { enabled })
+  return data
+}
+
 /**
  * Check mixed-channel risk for account-group binding.
  */
@@ -711,6 +716,7 @@ export const accountsAPI = {
   getById,
   create,
   update,
+  updateDebugCapture,
   checkMixedChannelRisk,
   delete: deleteAccount,
   toggleStatus,

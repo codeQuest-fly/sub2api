@@ -23,6 +23,7 @@ type stubAdminService struct {
 	createdProxies       []*service.CreateProxyInput
 	updatedProxyIDs      []int64
 	updatedProxies       []*service.UpdateProxyInput
+	accountExtraUpdates  map[int64]map[string]any
 	testedProxyIDs       []int64
 	getUserErr           error
 	createAccountErr     error
@@ -127,13 +128,14 @@ func newStubAdminService() *stubAdminService {
 		CreatedAt: now,
 	}
 	return &stubAdminService{
-		users:       []service.User{user},
-		apiKeys:     []service.APIKey{apiKey},
-		groups:      []service.Group{group},
-		accounts:    []service.Account{account},
-		proxies:     []service.Proxy{proxy},
-		proxyCounts: []service.ProxyWithAccountCount{{Proxy: proxy, AccountCount: 1}},
-		redeems:     []service.RedeemCode{redeem},
+		users:               []service.User{user},
+		apiKeys:             []service.APIKey{apiKey},
+		groups:              []service.Group{group},
+		accounts:            []service.Account{account},
+		accountExtraUpdates: make(map[int64]map[string]any),
+		proxies:             []service.Proxy{proxy},
+		proxyCounts:         []service.ProxyWithAccountCount{{Proxy: proxy, AccountCount: 1}},
+		redeems:             []service.RedeemCode{redeem},
 	}
 }
 
@@ -332,7 +334,13 @@ func (s *stubAdminService) ListAccounts(ctx context.Context, page, pageSize int,
 }
 
 func (s *stubAdminService) GetAccount(ctx context.Context, id int64) (*service.Account, error) {
-	account := service.Account{ID: id, Name: "account", Status: service.StatusActive}
+	s.mu.Lock()
+	extra := make(map[string]any)
+	for key, value := range s.accountExtraUpdates[id] {
+		extra[key] = value
+	}
+	s.mu.Unlock()
+	account := service.Account{ID: id, Name: "account", Status: service.StatusActive, Extra: extra}
 	return &account, nil
 }
 
@@ -365,6 +373,17 @@ func (s *stubAdminService) UpdateAccount(ctx context.Context, id int64, input *s
 }
 
 func (s *stubAdminService) UpdateAccountExtra(ctx context.Context, id int64, updates map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.accountExtraUpdates == nil {
+		s.accountExtraUpdates = make(map[int64]map[string]any)
+	}
+	if s.accountExtraUpdates[id] == nil {
+		s.accountExtraUpdates[id] = make(map[string]any)
+	}
+	for key, value := range updates {
+		s.accountExtraUpdates[id][key] = value
+	}
 	return nil
 }
 

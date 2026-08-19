@@ -2,6 +2,7 @@ package routes
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
@@ -42,6 +43,25 @@ func RegisterGatewayRoutes(
 	{
 		// /v1/messages: auto-route based on group platform
 		gateway.POST("/messages", func(c *gin.Context) {
+			timeoutSettings := service.MessagesFirstByteTimeoutSettings{}
+			if settingService != nil {
+				streamEnabled, streamSeconds, nonStreamEnabled, nonStreamSeconds := settingService.GetMessagesFirstByteTimeoutSettings(c.Request.Context())
+				timeoutSettings = service.MessagesFirstByteTimeoutSettings{
+					StreamEnabled:    streamEnabled,
+					StreamTimeout:    time.Duration(streamSeconds) * time.Second,
+					NonStreamEnabled: nonStreamEnabled,
+					NonStreamTimeout: time.Duration(nonStreamSeconds) * time.Second,
+				}
+			} else if cfg != nil && cfg.Gateway.MessagesFirstByteTimeout > 0 {
+				legacyTimeout := time.Duration(cfg.Gateway.MessagesFirstByteTimeout) * time.Second
+				timeoutSettings = service.MessagesFirstByteTimeoutSettings{
+					StreamEnabled:    true,
+					StreamTimeout:    legacyTimeout,
+					NonStreamEnabled: true,
+					NonStreamTimeout: legacyTimeout,
+				}
+			}
+			c.Request = c.Request.WithContext(service.WithMessagesFirstByteTimeoutSettings(c.Request.Context(), timeoutSettings))
 			if getGroupPlatform(c) == service.PlatformOpenAI {
 				h.OpenAIGateway.Messages(c)
 				return

@@ -216,6 +216,45 @@ func TestResponsesToAnthropic_TextOnly(t *testing.T) {
 	assert.Equal(t, 5, anth.Usage.OutputTokens)
 }
 
+func TestResponsesToAnthropic_GeneratesAnthropicMessageIDWhenEnabled(t *testing.T) {
+	resp := &ResponsesResponse{
+		ID:     "resp_123",
+		Model:  "gpt-5.2",
+		Status: "completed",
+		Output: []ResponsesOutput{{
+			Type:    "message",
+			Content: []ResponsesContentPart{{Type: "output_text", Text: "Hello there!"}},
+		}},
+		Usage: &ResponsesUsage{InputTokens: 10, OutputTokens: 5, TotalTokens: 15},
+	}
+
+	anth := ResponsesToAnthropicWithOptions(resp, "claude-opus-4-6", ResponsesToAnthropicOptions{GenerateAnthropicMessageID: true})
+	assert.Regexp(t, `^msg_[0-9A-Za-z]{24}$`, anth.ID)
+	assert.NotEqual(t, "resp_123", anth.ID)
+	assert.Equal(t, "claude-opus-4-6", anth.Model)
+	assert.Equal(t, "end_turn", anth.StopReason)
+	require.Len(t, anth.Content, 1)
+	assert.Equal(t, "text", anth.Content[0].Type)
+	assert.Equal(t, "Hello there!", anth.Content[0].Text)
+	assert.Equal(t, 10, anth.Usage.InputTokens)
+	assert.Equal(t, 5, anth.Usage.OutputTokens)
+}
+
+func TestResponsesToAnthropic_PreservesAnthropicMessageID(t *testing.T) {
+	resp := &ResponsesResponse{
+		ID:     "msg_011Ccnud6UbN8JWkVGJNX5GM",
+		Model:  "claude-opus-4-6",
+		Status: "completed",
+		Output: []ResponsesOutput{{
+			Type:    "message",
+			Content: []ResponsesContentPart{{Type: "output_text", Text: "ok"}},
+		}},
+	}
+
+	anth := ResponsesToAnthropic(resp, "claude-opus-4-6")
+	assert.Equal(t, "msg_011Ccnud6UbN8JWkVGJNX5GM", anth.ID)
+}
+
 func TestResponsesToAnthropic_CachedTokensUseAnthropicInputSemantics(t *testing.T) {
 	resp := &ResponsesResponse{
 		ID:     "resp_cached",

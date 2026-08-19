@@ -156,6 +156,11 @@ func (a *Account) IsOAuth() bool {
 	return a.Type == AccountTypeOAuth || a.Type == AccountTypeSetupToken
 }
 
+// IsGatewayDebugEnabled reports whether upstream traffic capture is enabled for this account.
+func (a *Account) IsGatewayDebugEnabled() bool {
+	return a != nil && a.getExtraBool("gateway_debug_enabled")
+}
+
 // IsPrivacySet 检查账号的 privacy 是否已成功设置。
 // OpenAI: privacy_mode == "training_off"
 // Antigravity: privacy_mode == "privacy_set"
@@ -1725,10 +1730,10 @@ func (a *Account) GetCustomBaseURL() string {
 }
 
 // IsCacheTTLOverrideEnabled 检查是否启用缓存 TTL 强制替换
-// 仅适用于 Anthropic OAuth/SetupToken 类型账号
+// 适用于 Anthropic OAuth/SetupToken/APIKey 类型账号
 // 启用后将所有 cache creation tokens 归入指定的 TTL 类型（5m 或 1h）
 func (a *Account) IsCacheTTLOverrideEnabled() bool {
-	if !a.IsAnthropicOAuthOrSetupToken() {
+	if a == nil || a.Platform != PlatformAnthropic || (a.Type != AccountTypeOAuth && a.Type != AccountTypeSetupToken && a.Type != AccountTypeAPIKey) {
 		return false
 	}
 	if a.Extra == nil {
