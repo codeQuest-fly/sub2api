@@ -51,10 +51,6 @@ func shouldUseBearerAuthForAnthropicAPIKey(baseURL string, token string) bool {
 		strings.HasPrefix(token, "github_pat_")
 }
 
-func setAnthropicAPIKeyAuthHeader(headers http.Header, token string) {
-	setAnthropicAPIKeyAuthHeaderForBaseURL(headers, token, "")
-}
-
 func setAnthropicAPIKeyAuthHeaderForBaseURL(headers http.Header, token string, baseURL string) {
 	if headers == nil {
 		return
