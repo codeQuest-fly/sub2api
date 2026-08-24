@@ -680,6 +680,7 @@ func partialStreamUsageResult(c *gin.Context, resp *http.Response, streamResult 
 		UpstreamModel:                 upstreamModel,
 		UpstreamResponseModel:         observedUpstreamResponseModel(c),
 		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
 		Stream:                        true,
 		Duration:                      time.Since(startTime),
 		FirstTokenMs:                  streamResult.firstTokenMs,
@@ -1369,6 +1370,10 @@ func (s *GatewayService) resolveCacheTTLUsageOverrideTarget(ctx context.Context,
 	if account.IsCacheTTLOverrideEnabled() {
 		return account.GetCacheTTLOverrideTarget(), true
 	}
+	if _, ok := s.resolveAnthropicCacheTTLInjectionTarget(ctx, account); ok {
+		// Global 1h cache injection uses 5m for API-key passthrough billing.
+		return cacheTTLTarget5m, true
+	}
 	if account.IsAnthropicOAuthOrSetupToken() && s != nil && s.settingService != nil && s.settingService.IsAnthropicCacheTTL1hInjectionEnabled(ctx) {
 		return cacheTTLTarget5m, true
 	}
@@ -1448,6 +1453,9 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 	}
 
 	body = reverseToolNamesIfPresent(c, body)
+	if shouldRewriteAnthropicMessageIDForAccount(ctx, s.settingService, account) {
+		body = rewriteAnthropicMessageIDInBody(body)
+	}
 
 	// 写入响应
 	c.Data(resp.StatusCode, contentType, body)

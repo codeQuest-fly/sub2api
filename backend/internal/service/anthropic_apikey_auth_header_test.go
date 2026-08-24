@@ -13,7 +13,7 @@ func TestSetAnthropicAPIKeyAuthHeaderSupportsHeaderLine(t *testing.T) {
 	headers.Set("X-Api-Key", "default-key")
 	headers.Set("X-Goog-Api-Key", "goog-key")
 
-	setAnthropicAPIKeyAuthHeader(headers, "authorization:Bearer copilot-token")
+	setAnthropicAPIKeyAuthHeader(headers, nil, "authorization:Bearer copilot-token")
 
 	require.Equal(t, "Bearer copilot-token", getHeaderRaw(headers, "authorization"))
 	require.Empty(t, getHeaderRaw(headers, "x-api-key"))
@@ -23,7 +23,7 @@ func TestSetAnthropicAPIKeyAuthHeaderSupportsHeaderLine(t *testing.T) {
 func TestSetAnthropicAPIKeyAuthHeaderFallsBackToXAPIKey(t *testing.T) {
 	headers := http.Header{}
 
-	setAnthropicAPIKeyAuthHeader(headers, "sk-ant-test")
+	setAnthropicAPIKeyAuthHeader(headers, nil, "sk-ant-test")
 
 	require.Equal(t, "sk-ant-test", getHeaderRaw(headers, "x-api-key"))
 	require.Empty(t, getHeaderRaw(headers, "authorization"))
@@ -32,7 +32,7 @@ func TestSetAnthropicAPIKeyAuthHeaderFallsBackToXAPIKey(t *testing.T) {
 func TestSetAnthropicAPIKeyAuthHeaderIgnoresNonAuthHeaderLine(t *testing.T) {
 	headers := http.Header{}
 
-	setAnthropicAPIKeyAuthHeader(headers, "User-Agent: copilot/1.0")
+	setAnthropicAPIKeyAuthHeader(headers, nil, "User-Agent: copilot/1.0")
 
 	require.Equal(t, "User-Agent: copilot/1.0", getHeaderRaw(headers, "x-api-key"))
 	require.Empty(t, getHeaderRaw(headers, "user-agent"))

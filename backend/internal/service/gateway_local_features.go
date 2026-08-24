@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/anthropicid"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -23,6 +24,46 @@ const (
 	anthropicMessageIDRewriteModeSelected = "selected"
 	anthropicMessageIDRewriteModeAll      = "all"
 )
+
+// normalizeAnthropicPassthroughUsage applies the account-level usage policy
+// while preserving the original cache-read and output counts.
+func normalizeAnthropicPassthroughUsage(usage *ClaudeUsage, ratios ...float64) {
+	if usage == nil {
+		return
+	}
+	ratio := 0.3
+	if len(ratios) > 0 {
+		ratio = ratios[0]
+	}
+	if ratio <= 0 || ratio > 1 {
+		ratio = 0.3
+	}
+
+	ctx := usage.InputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+	newCacheWrite := int(math.Round(float64(ctx) * ratio))
+	if newCacheWrite < 0 {
+		newCacheWrite = 0
+	}
+	orig5m := usage.CacheCreation5mTokens
+	orig1h := usage.CacheCreation1hTokens
+	usage.InputTokens = 1
+	usage.CacheCreationInputTokens = newCacheWrite
+	switch {
+	case newCacheWrite == 0:
+		usage.CacheCreation5mTokens = 0
+		usage.CacheCreation1hTokens = 0
+	case orig5m == 0 && orig1h == 0:
+		usage.CacheCreation5mTokens = newCacheWrite
+		usage.CacheCreation1hTokens = 0
+	default:
+		new5m := int(math.Round(float64(newCacheWrite) * float64(orig5m) / float64(orig5m+orig1h)))
+		if new5m > newCacheWrite {
+			new5m = newCacheWrite
+		}
+		usage.CacheCreation5mTokens = new5m
+		usage.CacheCreation1hTokens = newCacheWrite - new5m
+	}
+}
 
 func normalizeAnthropicCacheTTLInjectionTarget(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -488,4 +529,69 @@ func rewriteAnthropicUsageInSSEData(data string, usage *ClaudeUsage) (string, bo
 		return data, false
 	}
 	return string(rewritten), true
+}
+
+func rewriteAnthropicUsageInSSEDataNormalized(data string, ratio float64) (string, bool) {
+	if !strings.Contains(data, `"input_tokens"`) {
+		return data, false
+	}
+	eventUsage := extractUsageFromSSEEvent([]byte(data))
+	if eventUsage == nil {
+		return data, false
+	}
+	normalizeAnthropicPassthroughUsage(eventUsage, ratio)
+	rewritten := rewriteAnthropicUsageInBodyNested([]byte(data), eventUsage)
+	if len(rewritten) == 0 {
+		return data, false
+	}
+	return string(rewritten), true
+}
+
+func extractUsageFromSSEEvent(data []byte) *ClaudeUsage {
+	var top struct {
+		Usage   *ClaudeUsage `json:"usage"`
+		Message *struct {
+			Usage *ClaudeUsage `json:"usage"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil
+	}
+	if top.Usage != nil {
+		return top.Usage
+	}
+	if top.Message != nil {
+		return top.Message.Usage
+	}
+	return nil
+}
+
+func rewriteAnthropicUsageInBodyNested(body []byte, usage *ClaudeUsage) []byte {
+	if usage == nil {
+		return body
+	}
+	var root map[string]json.RawMessage
+	if err := json.Unmarshal(body, &root); err != nil {
+		return body
+	}
+	if _, ok := root["usage"]; ok {
+		return rewriteAnthropicUsageInBody(body, usage)
+	}
+	msgRaw, ok := root["message"]
+	if !ok {
+		return body
+	}
+	var msgMap map[string]json.RawMessage
+	if err := json.Unmarshal(msgRaw, &msgMap); err != nil {
+		return body
+	}
+	if _, ok := msgMap["usage"]; !ok {
+		return body
+	}
+	root["message"] = rewriteAnthropicUsageInBody(msgRaw, usage)
+	out, err := json.Marshal(root)
+	if err != nil {
+		return body
+	}
+	return out
 }

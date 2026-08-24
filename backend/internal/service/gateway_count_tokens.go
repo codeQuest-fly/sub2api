@@ -424,6 +424,8 @@ func (s *GatewayService) buildCountTokensRequestAnthropicAPIKeyPassthrough(
 
 	// 账号级请求头覆写（最终生效，覆盖上面所有来源的同名头）
 	account.ApplyHeaderOverrides(req.Header)
+	applyOAuthAccountHeaderRules(ctx, s.settingService, account, req)
+	req = s.applyAnthropicHTTP1Profile(ctx, req, account)
 
 	return req, nil
 }

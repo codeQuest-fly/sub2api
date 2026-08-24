@@ -509,6 +509,12 @@ func (s *GatewayService) computeFinalAnthropicBeta(
 	if clientBeta != "" {
 		return stripBetaTokensWithSet(clientBeta, effectiveDropSet), true
 	}
+	// Selected API-key accounts reuse the Claude Code system-block mimicry. The
+	// billing attribution block is the body-level signal that requires the
+	// corresponding API-key beta set, even when generic beta injection is off.
+	if bodyHasClaudeCodeBillingBlock(body) {
+		return defaultAPIKeyBetaHeader(body), true
+	}
 	if s.cfg != nil && s.cfg.Gateway.InjectBetaForAPIKey {
 		if requestNeedsBetaFeatures(body) {
 			if beta := defaultAPIKeyBetaHeader(body); beta != "" {
