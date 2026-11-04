@@ -3907,7 +3907,7 @@
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { useModelCatalogStore } from '@/stores/modelCatalog'
+import { useModelCatalog } from '@/composables/useModelCatalog'
 import {
   getPresetMappingsByPlatform,
   getModelsByPlatform,
@@ -4002,7 +4002,7 @@ interface OAuthFlowExposed {
 
 const { t } = useI18n()
 const authStore = useAuthStore()
-const modelCatalog = useModelCatalogStore()
+const modelCatalog = useModelCatalog()
 
 const oauthStepTitle = computed(() => {
   if (form.platform === 'openai') return t('admin.accounts.oauth.openai.title')

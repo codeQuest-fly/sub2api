@@ -148,7 +148,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
-import { useModelCatalogStore } from '@/stores/modelCatalog'
+import { useModelCatalog } from '@/composables/useModelCatalog'
 import { accountsAPI } from '@/api/admin/accounts'
 import type { SyncUpstreamPreviewParams } from '@/api/admin/accounts'
 import { useClipboard } from '@/composables/useClipboard'
@@ -176,7 +176,7 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
-const modelCatalog = useModelCatalogStore()
+const modelCatalog = useModelCatalog()
 const { copyToClipboard } = useClipboard()
 
 onMounted(() => {

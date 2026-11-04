@@ -114,12 +114,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useModelCatalogStore } from '@/stores/modelCatalog'
+import { useModelCatalog } from '@/composables/useModelCatalog'
 import { getModelsByPlatform } from '@/composables/useModelWhitelist'
 import type { ModelCatalog, ModelCatalogMode } from '@/api/admin/settings'
 
 const { t } = useI18n()
-const modelCatalog = useModelCatalogStore()
+const modelCatalog = useModelCatalog()
 
 const activePlatform = ref('anthropic')
 const mode = ref<ModelCatalogMode>('append')
@@ -150,7 +150,8 @@ const parsedModels = computed(() => {
 const replaceEmpty = computed(() => mode.value === 'replace' && parsedModels.value.length === 0)
 
 const syncFromCatalog = () => {
-  const override = modelCatalog.catalog.platforms[activePlatform.value]
+  const platforms = modelCatalog.catalog.platforms ?? {}
+  const override = platforms[activePlatform.value]
   mode.value = override?.mode === 'replace' ? 'replace' : 'append'
   modelsText.value = override?.models?.join('\n') ?? ''
 }
@@ -160,7 +161,7 @@ const save = async () => {
   saving.value = true
   message.value = null
   try {
-    const platforms = { ...modelCatalog.catalog.platforms }
+    const platforms = { ...(modelCatalog.catalog.platforms ?? {}) }
     if (mode.value === 'append' && parsedModels.value.length === 0) {
       delete platforms[activePlatform.value]
     } else {
@@ -190,7 +191,7 @@ const resetCurrent = async () => {
   saving.value = true
   message.value = null
   try {
-    const platforms = { ...modelCatalog.catalog.platforms }
+    const platforms = { ...(modelCatalog.catalog.platforms ?? {}) }
     delete platforms[activePlatform.value]
     await modelCatalog.save({ version: 1, platforms })
     syncFromCatalog()
