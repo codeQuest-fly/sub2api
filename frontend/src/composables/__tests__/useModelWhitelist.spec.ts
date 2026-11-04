@@ -1,10 +1,19 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/api/admin/accounts', () => ({
   getAntigravityDefaultModelMapping: vi.fn()
 }))
 
-import { buildModelMappingObject, getModelsByPlatform, splitModelMappingObject } from '../useModelWhitelist'
+import {
+  buildModelMappingObject,
+  getModelsByPlatform,
+  setModelCatalogOverrides,
+  splitModelMappingObject
+} from '../useModelWhitelist'
+
+afterEach(() => {
+  setModelCatalogOverrides({})
+})
 
 describe('useModelWhitelist', () => {
   it('openai 模型列表包含 GPT-5.4 官方快照', () => {
@@ -37,10 +46,41 @@ describe('useModelWhitelist', () => {
   })
 
   it('Claude 模型列表包含新发布的 Claude 模型', () => {
-    expect(getModelsByPlatform('claude')).toContain('claude-fable-5')
+    const models = getModelsByPlatform('claude')
+
+    expect(models).toContain('claude-fable-5')
+    expect(models).toContain('claude-fable-5-1')
+    expect(models).toContain('claude-haiku-5-5')
+    expect(models).toContain('claude-opus-5-5')
+    expect(models).toContain('claude-sonnet-5-5')
     expect(getModelsByPlatform('antigravity')).toContain('claude-fable-5')
     expect(getModelsByPlatform('claude')).toContain('claude-opus-4-8')
     expect(getModelsByPlatform('antigravity')).toContain('claude-opus-4-8')
+  })
+
+  it('Claude 模型目录支持 append 覆盖并去重', () => {
+    setModelCatalogOverrides({
+      claude: {
+        mode: 'append',
+        models: ['claude-fable-5-1', 'claude-fable-5-1', 'claude-new-model']
+      }
+    })
+
+    const models = getModelsByPlatform('claude')
+    expect(models).toContain('claude-fable-5-1')
+    expect(models).toContain('claude-new-model')
+    expect(models.filter(model => model === 'claude-fable-5-1')).toHaveLength(1)
+  })
+
+  it('Claude 模型目录支持 replace 覆盖', () => {
+    setModelCatalogOverrides({
+      anthropic: {
+        mode: 'replace',
+        models: ['claude-only-this']
+      }
+    })
+
+    expect(getModelsByPlatform('claude')).toEqual(['claude-only-this'])
   })
 
   it('xAI 模型列表包含 Grok 4.5 官方模型和别名', () => {

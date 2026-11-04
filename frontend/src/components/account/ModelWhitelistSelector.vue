@@ -145,15 +145,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { useModelCatalogStore } from '@/stores/modelCatalog'
 import { accountsAPI } from '@/api/admin/accounts'
 import type { SyncUpstreamPreviewParams } from '@/api/admin/accounts'
 import { useClipboard } from '@/composables/useClipboard'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { allModels, getModelsByPlatform } from '@/composables/useModelWhitelist'
+import { allModels } from '@/composables/useModelWhitelist'
 
 const { t } = useI18n()
 
@@ -175,7 +176,12 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
+const modelCatalog = useModelCatalogStore()
 const { copyToClipboard } = useClipboard()
+
+onMounted(() => {
+  void modelCatalog.ensureLoaded()
+})
 
 const showDropdown = ref(false)
 const searchQuery = ref('')
@@ -222,17 +228,24 @@ const canSyncUpstream = computed(() => {
 
 const availableOptions = computed(() => {
   if (normalizedPlatforms.value.length === 0) {
-    return allModels
+    const values = new Set<string>(allModels.map(model => model.value))
+    for (const model of props.modelValue) values.add(model)
+    return [...values].map(value => ({ value, label: value }))
   }
 
-  const allowedModels = new Set<string>()
+  const values = new Set<string>()
   for (const platform of normalizedPlatforms.value) {
-    for (const model of getModelsByPlatform(platform)) {
-      allowedModels.add(model)
+    for (const model of modelCatalog.modelsForPlatform(platform)) {
+      values.add(model)
     }
   }
+  // Green-button upstream sync can return model IDs outside the built-in
+  // catalog; keep those selectable after they have been added once.
+  for (const model of props.modelValue) {
+    values.add(model)
+  }
 
-  return allModels.filter(model => allowedModels.has(model.value))
+  return [...values].map(value => ({ value, label: value }))
 })
 
 const filteredModels = computed(() => {
@@ -282,7 +295,7 @@ const handleEnter = () => {
 const fillRelated = () => {
   const newModels = [...props.modelValue]
   for (const platform of normalizedPlatforms.value) {
-    for (const model of getModelsByPlatform(platform)) {
+    for (const model of modelCatalog.modelsForPlatform(platform)) {
       if (!newModels.includes(model)) {
         newModels.push(model)
       }

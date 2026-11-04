@@ -1246,6 +1246,92 @@
             }}</span>
           </label>
         </div>
+
+        <div class="mt-5">
+          <label class="input-label">运行方式</label>
+          <div class="mt-2 grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              class="rounded-xl border-2 p-4 text-left transition-colors"
+              :class="deploymentMode === 'managed'
+                ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
+                : 'border-gray-200 hover:border-primary-300 dark:border-dark-600'"
+              @click="deploymentMode = 'managed'"
+            >
+              <div class="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
+                <Icon name="sparkles" size="sm" />
+                托管模式
+                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] text-emerald-700">默认</span>
+              </div>
+              <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+                由 Sub2API 直接管理 OAuth 凭据和续期，行为与现有 Claude Code 账号一致。
+              </p>
+            </button>
+            <button
+              type="button"
+              class="rounded-xl border-2 p-4 text-left transition-colors"
+              :class="deploymentMode === 'docker-inject'
+                ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
+                : 'border-gray-200 hover:border-primary-300 dark:border-dark-600'"
+              @click="deploymentMode = 'docker-inject'; addMethod = 'oauth'"
+            >
+              <div class="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
+                <Icon name="cloud" size="sm" />
+                容器注入
+                <span class="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] text-blue-700">claude-inject</span>
+              </div>
+              <p class="mt-1 text-xs leading-5 text-gray-500 dark:text-gray-400">
+                每个账号独立 app + egress，授权码兑换、续期和 TLS 均在容器内完成。
+              </p>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="deploymentMode === 'docker-inject'" class="mt-4 space-y-4 rounded-xl border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-800 dark:bg-blue-950/20">
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <label class="input-label">Claude Code 版本</label>
+                <button type="button" class="text-xs text-primary-600 hover:underline" @click="showInjectVersions = true">版本管理</button>
+              </div>
+              <select v-model="injectVersionID" class="input mt-1">
+                <option v-for="version in injectVersions" :key="version.id || version.tag" :value="version.id || version.tag">
+                  {{ version.label || version.cli_version || version.tag }}{{ version.tag ? ` · ${version.tag}` : '' }}
+                </option>
+              </select>
+              <p class="input-hint">镜像由管理员登记，部署时固定 digest。</p>
+            </div>
+            <div>
+              <label class="input-label">Egress 代理（SOCKS5）</label>
+              <ProxySelector v-model="injectProxyID" :proxies="injectSocksProxies" />
+              <p class="input-hint">仅显示代理池中 active 的 socks5 / socks5h 代理；代理密码不会下发到浏览器。</p>
+              <p v-if="selectedInjectProxy" class="mt-1 break-all text-xs text-blue-700 dark:text-blue-300">
+                已选：{{ selectedInjectProxy.name }} · {{ selectedInjectProxy.protocol }} · {{ selectedInjectProxy.host }}:{{ selectedInjectProxy.port }}
+                <span v-if="selectedInjectProxy.ip_address"> · 出口 {{ selectedInjectProxy.ip_address }}</span>
+              </p>
+            </div>
+          </div>
+          <details class="rounded-lg border border-blue-200 bg-white/70 p-3 dark:border-blue-800 dark:bg-gray-900/40">
+            <summary class="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">容器容量与启动参数</summary>
+            <div class="mt-3 grid gap-3 sm:grid-cols-3">
+              <label class="text-xs text-gray-500">最大会话
+                <input v-model.number="injectConfig.max_sessions" type="number" min="1" max="50" class="input mt-1" />
+              </label>
+              <label class="text-xs text-gray-500">最大并发
+                <input v-model.number="injectConfig.max_concurrent" type="number" min="1" max="100" class="input mt-1" />
+              </label>
+              <label class="text-xs text-gray-500">RPM
+                <input v-model.number="injectConfig.max_rpm" type="number" min="0" class="input mt-1" />
+              </label>
+              <label class="text-xs text-gray-500">TPM
+                <input v-model.number="injectConfig.max_tpm" type="number" min="0" class="input mt-1" />
+              </label>
+            </div>
+          </details>
+          <p class="text-xs leading-5 text-blue-700 dark:text-blue-300">
+            部署预览：每个账号创建独立 app + egress、独立网络与卷，不暴露宿主端口；镜像在部署时解析并固定 digest。创建后进入授权步骤。
+          </p>
+        </div>
       </div>
 
       <!-- API Key input (only for apikey type, excluding Antigravity which has its own fields) -->
@@ -2912,7 +2998,7 @@
         </div>
       </div>
 
-      <div>
+      <div v-if="!isInjectMode">
         <div class="mb-1 flex items-center gap-2">
           <label class="input-label mb-0">{{ t('admin.accounts.proxy') }}</label>
           <ProxyAdBanner />
@@ -3443,6 +3529,22 @@
 
     </form>
 
+    <!-- Step 2: Container injection authorization -->
+    <div v-else-if="injectAccountId" class="space-y-5">
+      <InjectAuthorizationFlow
+        :auth-kind="injectAuthKind"
+        :auth-url="injectAuthUrl"
+        :loading="injectLoading"
+        :error="injectError"
+        @generate="generateInjectAuth"
+        @authorize="authorizeInject"
+        @authorize-token="authorizeInjectSetupToken"
+      />
+      <div class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-700 dark:border-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+        当前版本先只开放手动授权；Voice 授权尚未启用。授权成功后 OAuth 续期完全由容器负责，Sub2API 不接触 refresh token。
+      </div>
+    </div>
+
     <!-- Step 2: OAuth Authorization -->
     <div v-else class="space-y-5">
       <OAuthAuthorizationFlow
@@ -3521,6 +3623,11 @@
                 ? t('admin.accounts.creating')
                 : t('common.create')
           }}
+        </button>
+      </div>
+      <div v-else-if="injectAccountId" class="flex justify-end gap-3">
+        <button type="button" class="btn btn-secondary" @click="handleClose">
+          {{ t('common.cancel') }}
         </button>
       </div>
       <div v-else class="flex justify-between gap-3">
@@ -3781,6 +3888,8 @@
     </template>
   </BaseDialog>
 
+  <InjectVersionsModal :show="showInjectVersions" @close="showInjectVersions = false" @updated="loadInjectVersions" />
+
   <!-- Mixed Channel Warning Dialog -->
   <ConfirmDialog
     :show="showMixedChannelWarning"
@@ -3798,8 +3907,8 @@
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { useModelCatalogStore } from '@/stores/modelCatalog'
 import {
-  claudeModels,
   getPresetMappingsByPlatform,
   getModelsByPlatform,
   commonErrorCodes,
@@ -3872,6 +3981,8 @@ import {
   type OpenAIWSMode
 } from '@/utils/openaiWsMode'
 import OAuthAuthorizationFlow from './OAuthAuthorizationFlow.vue'
+import InjectAuthorizationFlow from './InjectAuthorizationFlow.vue'
+import InjectVersionsModal from './InjectVersionsModal.vue'
 
 // Type for exposed OAuthAuthorizationFlow component
 // Note: defineExpose automatically unwraps refs, so we use the unwrapped types
@@ -3891,6 +4002,7 @@ interface OAuthFlowExposed {
 
 const { t } = useI18n()
 const authStore = useAuthStore()
+const modelCatalog = useModelCatalogStore()
 
 const oauthStepTitle = computed(() => {
   if (form.platform === 'openai') return t('admin.accounts.oauth.openai.title')
@@ -4030,6 +4142,28 @@ const step = ref(1)
 const submitting = ref(false)
 const accountCategory = ref<'oauth-based' | 'apikey' | 'bedrock' | 'service_account'>('oauth-based') // UI selection for account category
 const addMethod = ref<AddMethod>('oauth') // For oauth-based: 'oauth' or 'setup-token'
+const deploymentMode = ref<'managed' | 'docker-inject'>('managed')
+const injectVersions = ref<Array<{ id?: string; label?: string; tag: string; cli_version: string; status?: string; is_default?: boolean }>>([])
+const injectImage = ref('')
+const injectVersionID = ref('')
+const injectProxyID = ref<number | null>(null)
+const showInjectVersions = ref(false)
+const injectConfig = reactive({
+  max_sessions: 10,
+  max_concurrent: 15,
+  max_rpm: 40,
+  max_tpm: 8000000,
+  session_ttl: 3600,
+  cooldown_seconds: 60,
+  max_retries: 2
+})
+const injectAccountId = ref<number | null>(null)
+const injectDeployment = ref<Record<string, unknown> | null>(null)
+const injectAuthUrl = ref('')
+const injectAuthSession = ref('')
+const injectLoading = ref(false)
+const injectError = ref('')
+const injectCreating = ref(false)
 const apiKeyBaseUrl = ref('https://api.anthropic.com')
 const apiKeyValue = ref('')
 const upstreamBillingAutoProbeEnabled = ref(true)
@@ -4563,6 +4697,40 @@ const isOAuthFlow = computed(() => {
   return accountCategory.value === 'oauth-based'
 })
 
+const isInjectMode = computed(() =>
+  deploymentMode.value === 'docker-inject' && form.platform === 'anthropic' && accountCategory.value === 'oauth-based'
+)
+const injectAuthKind = computed<'oauth' | 'setup-token'>(() =>
+  addMethod.value === 'setup-token' ? 'setup-token' : 'oauth'
+)
+const loadInjectVersions = async () => {
+  try {
+    const result = await adminAPI.accounts.getInjectVersions()
+    injectVersions.value = (result.versions || []).filter((item) => !item.status || item.status === 'active')
+    if (!injectVersionID.value && injectVersions.value.length > 0) {
+      const preferred = injectVersions.value.find((item) => item.is_default) || injectVersions.value[0]
+      injectVersionID.value = preferred.id || ''
+      injectImage.value = preferred.tag
+    }
+  } catch { injectVersions.value = [] }
+}
+
+const currentInjectVersion = computed(() =>
+  injectVersions.value.find((item) => item.id === injectVersionID.value) ||
+  injectVersions.value.find((item) => item.tag === injectImage.value)
+)
+const selectedInjectProxy = computed(() =>
+  props.proxies.find((proxy) => proxy.id === injectProxyID.value) || null
+)
+const injectSocksProxies = computed(() =>
+  props.proxies.filter((proxy) => {
+    if (proxy.protocol !== 'socks5' && proxy.protocol !== 'socks5h') return false
+    if (proxy.status !== 'active') return false
+    if (proxy.expires_at && new Date(proxy.expires_at).getTime() <= Date.now()) return false
+    return true
+  })
+)
+
 const isGrokSSOInputMethod = computed(() => form.platform === 'grok' && oauthFlowRef.value?.inputMethod === 'sso_cookie')
 
 const isManualInputMethod = computed(() => {
@@ -4596,12 +4764,16 @@ const canExchangeCode = computed(() => {
 // Watchers
 watch(
   () => props.show,
-  (newVal) => {
+  async (newVal) => {
     if (newVal) {
+      // Load container-injection image catalog.
+      void loadInjectVersions()
       // Load TLS fingerprint profiles
       adminAPI.tlsFingerprintProfiles.list()
         .then(profiles => { tlsFingerprintProfiles.value = profiles.map(p => ({ id: p.id, name: p.name })) })
         .catch(() => { tlsFingerprintProfiles.value = [] })
+      // Model catalog overrides must be installed before default model fill.
+      await modelCatalog.ensureLoaded()
       // Modal opened - fill related models
       allowedModels.value = [...getModelsByPlatform(form.platform)]
       // Antigravity: 默认使用映射模式并填充默认映射
@@ -5108,6 +5280,17 @@ const resetForm = () => {
   form.expires_at = null
   accountCategory.value = 'oauth-based'
   addMethod.value = 'oauth'
+  deploymentMode.value = 'managed'
+  injectImage.value = injectVersions.value[0]?.tag || ''
+  injectVersionID.value = injectVersions.value.find((item) => item.is_default)?.id || injectVersions.value[0]?.id || ''
+  injectProxyID.value = null
+  injectAccountId.value = null
+  injectDeployment.value = null
+  injectAuthUrl.value = ''
+  injectAuthSession.value = ''
+  injectLoading.value = false
+  injectError.value = ''
+  injectCreating.value = false
   accountMode.value = 'payg'
   apiProtocol.value = 'adaptive'
   adaptiveBaseUrls.value = { chat_completions: '', anthropic: '', responses: '' }
@@ -5126,7 +5309,7 @@ const resetForm = () => {
   modelMappings.value = []
   openAICompactModelMappings.value = []
   modelRestrictionMode.value = 'whitelist'
-  allowedModels.value = [...claudeModels] // Default fill related models
+  allowedModels.value = [...getModelsByPlatform('claude')] // Default fill related models
 
   antigravityModelRestrictionMode.value = 'mapping'
   antigravityWhitelistModels.value = []
@@ -5432,6 +5615,59 @@ const handleVertexServiceAccountDrop = async (event: DragEvent) => {
 }
 
 const handleSubmit = async () => {
+  if (isInjectMode.value) {
+    if (!form.name.trim()) {
+      appStore.showError(t('admin.accounts.pleaseEnterAccountName'))
+      return
+    }
+    if (!injectImage.value) {
+      appStore.showError('请选择容器版本')
+      return
+    }
+    if (injectProxyID.value === null) {
+      appStore.showError('请从代理池选择一个 SOCKS5/SOCKS5H 代理')
+      return
+    }
+    injectCreating.value = true
+    submitting.value = true
+    injectError.value = ''
+    try {
+      const result = await adminAPI.accounts.createInject({
+        name: form.name.trim(),
+        notes: form.notes,
+        auth_kind: injectAuthKind.value,
+        inject: {
+          image: currentInjectVersion.value?.tag || injectImage.value,
+          version_id: currentInjectVersion.value?.id || injectVersionID.value,
+          cli_version: currentInjectVersion.value?.cli_version,
+          proxy_id: injectProxyID.value,
+          ...injectConfig
+        },
+        concurrency: form.concurrency,
+        priority: form.priority,
+        rate_multiplier: form.rate_multiplier,
+        load_factor: form.load_factor,
+        group_ids: form.group_ids,
+        expires_at: form.expires_at,
+        auto_pause_on_expired: autoPauseOnExpired.value
+      })
+      injectAccountId.value = result.account.id
+      injectDeployment.value = result.deployment as unknown as Record<string, unknown>
+      step.value = 2
+      if (injectAuthKind.value === 'oauth') {
+        await generateInjectAuth()
+      }
+    } catch (error: any) {
+      const message = error.response?.data?.message || error.response?.data?.detail || '容器部署失败'
+      injectError.value = message
+      appStore.showError(message)
+    } finally {
+      injectCreating.value = false
+      submitting.value = false
+    }
+    return
+  }
+
   // For OAuth-based type, handle OAuth flow (goes to step 2)
   if (isOAuthFlow.value) {
     if (!isGrokSSOInputMethod.value && !form.name.trim()) {
@@ -5688,6 +5924,55 @@ const goBackToBasicInfo = () => {
   grokOAuth.resetState()
   oauthFlowRef.value?.reset()
 }
+
+const generateInjectAuth = async () => {
+  if (!injectAccountId.value) return
+  injectLoading.value = true
+  injectError.value = ''
+  try {
+    const result = await adminAPI.accounts.injectAuthUrl(injectAccountId.value, 'manual')
+    injectAuthUrl.value = result.auth_url
+    injectAuthSession.value = result.session_id || ''
+  } catch (error: any) {
+    injectError.value = error.response?.data?.message || error.response?.data?.detail || '生成授权 URL 失败'
+  } finally {
+    injectLoading.value = false
+  }
+}
+
+const authorizeInject = async (code: string) => {
+  if (!injectAccountId.value) return
+  injectLoading.value = true
+  injectError.value = ''
+  try {
+    await adminAPI.accounts.authorizeInject(injectAccountId.value, code, injectAuthSession.value)
+    appStore.showSuccess('容器账号已授权并加入调度')
+    emit('created')
+    handleClose()
+  } catch (error: any) {
+    injectError.value = error.response?.data?.message || error.response?.data?.detail || '授权失败'
+    appStore.showError(injectError.value)
+  } finally {
+    injectLoading.value = false
+  }
+}
+const authorizeInjectSetupToken = async (token: string, email: string) => {
+  if (!injectAccountId.value) return
+  injectLoading.value = true
+  injectError.value = ''
+  try {
+    await adminAPI.accounts.authorizeInjectSetupToken(injectAccountId.value, token, email)
+    appStore.showSuccess('Setup Token 已写入容器，账号已加入调度')
+    emit('created')
+    handleClose()
+  } catch (error: any) {
+    injectError.value = error.response?.data?.message || error.response?.data?.detail || 'Setup Token 导入失败'
+    appStore.showError(injectError.value)
+  } finally {
+    injectLoading.value = false
+  }
+}
+
 
 const handleGenerateUrl = async () => {
   if (form.platform === 'openai') {

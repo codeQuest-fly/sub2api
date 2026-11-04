@@ -33,9 +33,13 @@ export const claudeModels = [
   'claude-opus-4-7',
   'claude-opus-4-8',
   'claude-opus-5',
+  'claude-opus-5-5',
   'claude-sonnet-4-6',
   'claude-sonnet-5',
-  'claude-fable-5'
+  'claude-sonnet-5-5',
+  'claude-haiku-5-5',
+  'claude-fable-5',
+  'claude-fable-5-1'
 ]
 
 // Google Gemini
@@ -413,8 +417,29 @@ export const commonErrorCodes = [
 // 辅助函数
 // =====================
 
-// 按平台获取模型
-export function getModelsByPlatform(platform: string): string[] {
+export type ModelCatalogMode = 'append' | 'replace'
+
+export interface ModelCatalogPlatformOverride {
+  mode: ModelCatalogMode
+  models: string[]
+}
+
+export type ModelCatalogOverrides = Record<string, ModelCatalogPlatformOverride>
+
+let modelCatalogOverrides: ModelCatalogOverrides = {}
+
+const modelCatalogPlatformAliases: Record<string, string> = {
+  claude: 'anthropic',
+  xai: 'grok',
+  moonshot: 'kimi'
+}
+
+function canonicalModelPlatform(platform: string): string {
+  const normalized = platform.trim().toLowerCase()
+  return modelCatalogPlatformAliases[normalized] ?? normalized
+}
+
+function builtInModelsByPlatform(platform: string): string[] {
   switch (platform) {
     case 'openai': return openaiModels
     case 'anthropic':
@@ -440,6 +465,51 @@ export function getModelsByPlatform(platform: string): string[] {
     case 'perplexity': return perplexityModels
     default: return claudeModels
   }
+}
+
+function dedupeModels(models: string[]): string[] {
+  return Array.from(new Set(models.map(model => model.trim()).filter(Boolean)))
+}
+
+// Install the admin-defined overrides. Invalid/empty entries are ignored so a
+// broken settings document falls back to the built-in catalog.
+export function setModelCatalogOverrides(next?: ModelCatalogOverrides | null): void {
+  const normalized: ModelCatalogOverrides = {}
+  if (next && typeof next === 'object') {
+    for (const [rawPlatform, entry] of Object.entries(next)) {
+      if (!entry || !Array.isArray(entry.models)) continue
+      const platform = canonicalModelPlatform(rawPlatform)
+      const models = dedupeModels(entry.models.map(model => String(model)))
+      if (models.length === 0) continue
+      normalized[platform] = {
+        mode: entry.mode === 'replace' ? 'replace' : 'append',
+        models
+      }
+    }
+  }
+  modelCatalogOverrides = normalized
+}
+
+export function getModelCatalogOverrides(): ModelCatalogOverrides {
+  return modelCatalogOverrides
+}
+
+// 按平台获取基础模型列表，并合并指定的覆盖。
+// append = 内置列表 + 覆盖；replace = 覆盖完全替代内置列表。
+export function getModelsByPlatformWithOverrides(
+  platform: string,
+  overrides?: ModelCatalogOverrides | null
+): string[] {
+  const base = builtInModelsByPlatform(platform)
+  const override = overrides?.[canonicalModelPlatform(platform)]
+  if (!override) return [...base]
+  if (override.mode === 'replace') return [...override.models]
+  return dedupeModels([...base, ...override.models])
+}
+
+// 按平台获取当前生效模型列表（使用全局安装的覆盖）。
+export function getModelsByPlatform(platform: string): string[] {
+  return getModelsByPlatformWithOverrides(platform, modelCatalogOverrides)
 }
 
 // 按平台获取预设映射

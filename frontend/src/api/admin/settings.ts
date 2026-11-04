@@ -1091,6 +1091,49 @@ export interface UpdateSettingsRequest {
   allow_user_view_error_requests?: boolean;
 }
 
+export type ModelCatalogMode = "append" | "replace";
+
+export interface ModelCatalogPlatformOverride {
+  mode: ModelCatalogMode;
+  models: string[];
+}
+
+export interface ModelCatalog {
+  version: number;
+  platforms: Record<string, ModelCatalogPlatformOverride>;
+  updated_at?: string;
+}
+
+/**
+ * Get the admin-defined model catalog overrides.
+ */
+export async function getModelCatalog(): Promise<ModelCatalog> {
+  const { data } = await apiClient.get<ModelCatalog>(
+    "/admin/settings/model-catalog",
+  );
+  return data;
+}
+
+/**
+ * Persist the admin-defined model catalog overrides.
+ */
+export async function updateModelCatalog(
+  catalog: ModelCatalog,
+): Promise<ModelCatalog> {
+  const { data } = await apiClient.put<ModelCatalog>(
+    "/admin/settings/model-catalog",
+    catalog,
+  );
+  return data;
+}
+
+/**
+ * Remove all model catalog overrides.
+ */
+export async function resetModelCatalog(): Promise<void> {
+  await apiClient.delete("/admin/settings/model-catalog");
+}
+
 /**
  * Get all system settings
  * @returns System settings
@@ -1704,6 +1747,9 @@ export function gatewayDebugCaptureBodyURL(
 export const settingsAPI = {
   getSettings,
   updateSettings,
+  getModelCatalog,
+  updateModelCatalog,
+  resetModelCatalog,
   testSmtpConnection,
   sendTestEmail,
   getEmailTemplates,

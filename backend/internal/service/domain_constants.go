@@ -724,6 +724,10 @@ const (
 
 	// Web Search Emulation
 	SettingKeyWebSearchEmulationConfig = "web_search_emulation_config" // JSON 配置
+
+	// 模型目录覆盖（JSON）。前端内置列表作为默认值，这里按平台保存
+	// append/replace 覆盖，供账号编辑页的“填入模型目录”和下拉框使用。
+	SettingKeyModelCatalogOverrides = "model_catalog_overrides"
 )
 
 // SettingKeyDefaultPlatformQuotas —— 系统全局：每用户 × 平台日/周/月 USD 上限（JSON）。
