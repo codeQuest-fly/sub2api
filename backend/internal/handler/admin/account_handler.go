@@ -64,6 +64,11 @@ type AccountHandler struct {
 	grokImportProber        grokImportProber
 	upstreamBillingProbe    *service.UpstreamBillingProbeService
 	ollamaCloudUsage        *service.OllamaCloudUsageService
+	claudeInject            *service.ClaudeInjectService
+}
+
+func (h *AccountHandler) SetClaudeInjectService(inject *service.ClaudeInjectService) {
+	h.claudeInject = inject
 }
 
 // SetUpstreamBillingProbeService attaches the optional remote billing probe service.
@@ -90,8 +95,12 @@ func NewAccountHandler(
 	crsSyncService *service.CRSSyncService,
 	sessionLimitCache service.SessionLimitCache,
 	rpmCache service.RPMCache,
-	tokenCacheInvalidator service.TokenCacheInvalidator,
+	tokenCacheInvalidators ...service.TokenCacheInvalidator,
 ) *AccountHandler {
+	var tokenCacheInvalidator service.TokenCacheInvalidator
+	if len(tokenCacheInvalidators) > 0 {
+		tokenCacheInvalidator = tokenCacheInvalidators[0]
+	}
 	return &AccountHandler{
 		adminService:            adminService,
 		oauthService:            oauthService,
@@ -107,6 +116,7 @@ func NewAccountHandler(
 		sessionLimitCache:       sessionLimitCache,
 		rpmCache:                rpmCache,
 		tokenCacheInvalidator:   tokenCacheInvalidator,
+		claudeInject:            service.NewClaudeInjectServiceFromEnv(),
 	}
 }
 
@@ -915,6 +925,10 @@ func (h *AccountHandler) Duplicate(c *gin.Context) {
 		response.BadRequest(c, "Invalid account ID")
 		return
 	}
+	if account, getErr := h.adminService.GetAccount(c.Request.Context(), accountID); getErr == nil && account.IsClaudeInject() {
+		response.BadRequest(c, "container injection accounts cannot be duplicated; create a new deployment instead")
+		return
+	}
 	actorScope := adminActorScope(c)
 
 	result, err := executeAdminIdempotent(
@@ -977,6 +991,25 @@ func (h *AccountHandler) Update(c *gin.Context) {
 
 	// 确定是否跳过混合渠道检查
 	skipCheck := req.ConfirmMixedChannelRisk != nil && *req.ConfirmMixedChannelRisk
+
+	if existing, getErr := h.adminService.GetAccount(c.Request.Context(), accountID); getErr == nil && existing.IsClaudeInject() {
+		if req.Type != "" && req.Type != existing.Type {
+			response.BadRequest(c, "container injection accounts cannot change type; use the inject lifecycle API")
+			return
+		}
+		// Generic full-object edits must not drop the deployment marker or the
+		// container would become unmanageable.
+		if req.Extra == nil {
+			req.Extra = make(map[string]any, len(existing.Extra))
+			for key, value := range existing.Extra {
+				req.Extra[key] = value
+			}
+		} else if _, ok := req.Extra["inject"]; !ok {
+			if value, ok := existing.Extra["inject"]; ok {
+				req.Extra["inject"] = value
+			}
+		}
+	}
 
 	account, err := h.adminService.UpdateAccount(c.Request.Context(), accountID, &service.UpdateAccountInput{
 		Name:                  req.Name,
@@ -1080,6 +1113,18 @@ func (h *AccountHandler) Delete(c *gin.Context) {
 	if err != nil {
 		response.BadRequest(c, "Invalid account ID")
 		return
+	}
+
+	// Container-injected accounts own Docker resources. Clean those up first;
+	// never leave an orphaned app/egress pair when the generic delete endpoint
+	// is used by older clients.
+	if account, getErr := h.adminService.GetAccount(c.Request.Context(), accountID); getErr == nil && account.IsClaudeInject() {
+		if deployment, depErr := injectDeployment(account); depErr == nil && h.claudeInject != nil && h.claudeInject.Enabled() {
+			if delErr := h.claudeInject.Delete(c.Request.Context(), deployment, false); delErr != nil {
+				response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DELETE_FAILED", delErr.Error()))
+				return
+			}
+		}
 	}
 
 	err = h.adminService.DeleteAccount(c.Request.Context(), accountID)
@@ -1686,7 +1731,17 @@ func (h *AccountHandler) BatchDelete(c *gin.Context) {
 	for _, id := range rootIDs {
 		accountID := id
 		g.Go(func() error {
-			err := h.adminService.DeleteAccount(gctx, accountID)
+			var err error
+			if account := accountsByID[accountID]; account != nil && account.IsClaudeInject() && h.claudeInject != nil && h.claudeInject.Enabled() {
+				if deployment, depErr := injectDeployment(account); depErr != nil {
+					err = depErr
+				} else {
+					err = h.claudeInject.Delete(gctx, deployment, false)
+				}
+			}
+			if err == nil {
+				err = h.adminService.DeleteAccount(gctx, accountID)
+			}
 
 			mu.Lock()
 			defer mu.Unlock()
@@ -3105,4 +3160,734 @@ func sanitizeExtraBaseRPM(extra map[string]any) {
 		v = 10000
 	}
 	extra["base_rpm"] = v
+}
+
+// ---------------------------------------------------------------------------
+// Claude Code container injection (claude-inject)
+// ---------------------------------------------------------------------------
+
+type injectAccountConfig struct {
+	Image           string `json:"image"`
+	VersionID       string `json:"version_id"`
+	CLIVersion      string `json:"cli_version"`
+	ProxyID         *int64 `json:"proxy_id"`
+	SocksURL        string `json:"socks_url"` // legacy/internal fallback; UI uses proxy_id
+	MaxSessions     int    `json:"max_sessions"`
+	MaxConcurrent   int    `json:"max_concurrent"`
+	MaxRPM          int    `json:"max_rpm"`
+	MaxTPM          int    `json:"max_tpm"`
+	SessionTTL      int    `json:"session_ttl"`
+	CooldownSeconds int    `json:"cooldown_seconds"`
+	MaxRetries      int    `json:"max_retries"`
+}
+
+type createInjectAccountRequest struct {
+	Name               string              `json:"name" binding:"required"`
+	Notes              *string             `json:"notes"`
+	AuthKind           string              `json:"auth_kind"`
+	Inject             injectAccountConfig `json:"inject"`
+	Concurrency        int                 `json:"concurrency"`
+	Priority           int                 `json:"priority"`
+	RateMultiplier     *float64            `json:"rate_multiplier"`
+	LoadFactor         *int                `json:"load_factor"`
+	GroupIDs           []int64             `json:"group_ids"`
+	ExpiresAt          *int64              `json:"expires_at"`
+	AutoPauseOnExpired *bool               `json:"auto_pause_on_expired"`
+}
+
+type injectAuthRequest struct {
+	Method string `json:"method"`
+}
+
+type injectExchangeRequest struct {
+	Code      string `json:"code"`
+	Token     string `json:"token"`
+	Email     string `json:"email"`
+	SessionID string `json:"session_id"`
+}
+
+type updateInjectRequest struct {
+	Image       string `json:"image"`
+	VersionID   string `json:"version_id"`
+	CLIVersion  string `json:"cli_version"`
+	Concurrency *int   `json:"concurrency"`
+}
+
+type updateInjectEgressRequest struct {
+	ProxyID *int64 `json:"proxy_id" binding:"required"`
+}
+
+func (h *AccountHandler) requireInject() (*service.ClaudeInjectService, error) {
+	if h.claudeInject == nil || !h.claudeInject.Enabled() {
+		return nil, errors.New("claude-inject deployment is disabled; configure INJECT_ENABLED")
+	}
+	return h.claudeInject, nil
+}
+
+func injectDeployment(account *service.Account) (service.ClaudeInjectDeployment, error) {
+	if account == nil || account.Extra == nil {
+		return service.ClaudeInjectDeployment{}, errors.New("account is not a container injection account")
+	}
+	raw, ok := account.Extra["inject"]
+	if !ok {
+		return service.ClaudeInjectDeployment{}, errors.New("account is not a container injection account")
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return service.ClaudeInjectDeployment{}, err
+	}
+	var deployment service.ClaudeInjectDeployment
+	if err := json.Unmarshal(data, &deployment); err != nil {
+		return service.ClaudeInjectDeployment{}, err
+	}
+	if deployment.ID == "" {
+		return service.ClaudeInjectDeployment{}, errors.New("container deployment metadata is invalid")
+	}
+	return deployment, nil
+}
+
+func (h *AccountHandler) updateInjectDeployment(c *gin.Context, account *service.Account, deployment service.ClaudeInjectDeployment) (*service.Account, error) {
+	extra := make(map[string]any, len(account.Extra)+1)
+	for key, value := range account.Extra {
+		extra[key] = value
+	}
+	extra["inject"] = deployment
+	updated, err := h.adminService.UpdateAccount(c.Request.Context(), account.ID, &service.UpdateAccountInput{Extra: extra})
+	if err != nil {
+		return nil, err
+	}
+	account.Extra = extra
+	return updated, nil
+}
+
+// GetInjectVersions lists the operator-approved container images.
+// GET /admin/accounts/inject/versions
+func (h *AccountHandler) GetInjectVersions(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	response.Success(c, gin.H{"versions": inject.Versions()})
+}
+
+type createInjectVersionRequest struct {
+	Image      string `json:"image" binding:"required"`
+	Label      string `json:"label"`
+	CLIVersion string `json:"cli_version"`
+	Notes      string `json:"notes"`
+}
+
+type updateInjectVersionRequest struct {
+	Status    string `json:"status"`
+	Label     string `json:"label"`
+	Notes     string `json:"notes"`
+	IsDefault *bool  `json:"is_default"`
+}
+
+// CreateInjectVersion registers a container image and pins its digest.
+// POST /admin/accounts/inject/versions
+func (h *AccountHandler) CreateInjectVersion(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	var req createInjectVersionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	version, err := inject.AddVersion(req.Image, req.Label, req.CLIVersion, req.Notes)
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_VERSION_FAILED", err.Error()))
+		return
+	}
+	response.Success(c, version)
+}
+
+// RefreshInjectVersion re-resolves the immutable digest for a tag.
+// POST /admin/accounts/inject/versions/:version_id/refresh
+func (h *AccountHandler) RefreshInjectVersion(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	version, err := inject.RefreshVersion(c.Param("version_id"))
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_VERSION_FAILED", err.Error()))
+		return
+	}
+	response.Success(c, version)
+}
+
+// UpdateInjectVersion changes version metadata/default/ban status.
+// PATCH /admin/accounts/inject/versions/:version_id
+func (h *AccountHandler) UpdateInjectVersion(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	var req updateInjectVersionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	version, err := inject.UpdateVersion(c.Param("version_id"), req.Status, req.Label, req.Notes, req.IsDefault)
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_VERSION_FAILED", err.Error()))
+		return
+	}
+	response.Success(c, version)
+}
+
+// CreateInject provisions a container stack and creates the corresponding
+// account. The account is intentionally unschedulable until authorization and
+// health checks complete.
+// POST /admin/accounts/inject
+func (h *AccountHandler) CreateInject(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	var req createInjectAccountRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if strings.TrimSpace(req.AuthKind) == "" {
+		req.AuthKind = "oauth"
+	}
+	if req.AuthKind != "oauth" && req.AuthKind != "setup-token" {
+		response.BadRequest(c, "container injection supports OAuth or Setup Token")
+		return
+	}
+	versionID := strings.TrimSpace(req.Inject.VersionID)
+	versionLabel := ""
+	versionCLI := strings.TrimSpace(req.Inject.CLIVersion)
+	if versionID != "" {
+		found := false
+		for _, version := range inject.Versions() {
+			if version.ID != versionID {
+				continue
+			}
+			if version.Status != "" && version.Status != "active" {
+				response.BadRequest(c, "selected claude-inject version is not active")
+				return
+			}
+			req.Inject.Image = version.Tag
+			versionLabel = version.Label
+			if version.CLIVersion != "" {
+				versionCLI = version.CLIVersion
+			}
+			found = true
+			break
+		}
+		if !found {
+			response.BadRequest(c, "selected claude-inject version was not found")
+			return
+		}
+	}
+	if strings.TrimSpace(req.Inject.Image) == "" {
+		response.BadRequest(c, "inject.image or inject.version_id is required")
+		return
+	}
+	socksURL := strings.TrimSpace(req.Inject.SocksURL)
+	var proxyID int64
+	var proxyName, proxyProtocol string
+	var proxyHost string
+	var proxyPort int
+	var proxyExitIP, proxyCountry, proxyCountryCode string
+	if req.Inject.ProxyID != nil {
+		proxy, proxyErr := h.adminService.GetProxy(c.Request.Context(), *req.Inject.ProxyID)
+		if proxyErr != nil {
+			response.BadRequest(c, "selected proxy was not found")
+			return
+		}
+		if proxy.Protocol != "socks5" && proxy.Protocol != "socks5h" {
+			response.BadRequest(c, "container egress only supports socks5 or socks5h proxies")
+			return
+		}
+		if !proxy.IsActive() || proxy.IsExpired(time.Now()) {
+			response.BadRequest(c, "selected proxy is not active or has expired")
+			return
+		}
+		if (proxy.Username == "") != (proxy.Password == "") {
+			response.BadRequest(c, "selected proxy must have both username and password, or neither")
+			return
+		}
+		socksURL = proxy.URL()
+		proxyID = proxy.ID
+		proxyName = proxy.Name
+		proxyProtocol = proxy.Protocol
+		proxyHost = proxy.Host
+		proxyPort = proxy.Port
+		if proxyList, listErr := h.adminService.GetAllProxiesWithAccountCount(c.Request.Context()); listErr == nil {
+			for _, item := range proxyList {
+				if item.ID == proxyID {
+					proxyHost, proxyPort = item.Host, item.Port
+					proxyExitIP, proxyCountry, proxyCountryCode = item.IPAddress, item.Country, item.CountryCode
+					break
+				}
+			}
+		}
+	} else if socksURL == "" {
+		response.BadRequest(c, "inject.proxy_id is required; choose a socks5/socks5h proxy from the proxy pool")
+		return
+	}
+	spec := service.ClaudeInjectCreateSpec{
+		Image:            req.Inject.Image,
+		CLIVersion:       versionCLI,
+		SocksURL:         socksURL,
+		ProxyID:          proxyID,
+		ProxyName:        proxyName,
+		ProxyProtocol:    proxyProtocol,
+		ProxyHost:        proxyHost,
+		ProxyPort:        proxyPort,
+		ProxyExitIP:      proxyExitIP,
+		ProxyCountry:     proxyCountry,
+		ProxyCountryCode: proxyCountryCode,
+		VersionID:        versionID,
+		VersionLabel:     versionLabel,
+		MaxSessions:      req.Inject.MaxSessions,
+		MaxConcurrent:    req.Inject.MaxConcurrent,
+		MaxRPM:           req.Inject.MaxRPM,
+		MaxTPM:           req.Inject.MaxTPM,
+		SessionTTL:       req.Inject.SessionTTL,
+		CooldownSeconds:  req.Inject.CooldownSeconds,
+		MaxRetries:       req.Inject.MaxRetries,
+		AuthKind:         req.AuthKind,
+	}
+	deployment, clientKey, managementToken, err := inject.Create(c.Request.Context(), spec)
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DEPLOY_FAILED", err.Error()))
+		return
+	}
+	credentials := map[string]any{
+		"base_url":          deployment.BaseURL,
+		"api_key":           clientKey,
+		"management_token":  managementToken,
+		"inject_deployment": deployment.ID,
+	}
+	extra := map[string]any{"inject": deployment}
+	created, err := h.adminService.CreateAccount(c.Request.Context(), &service.CreateAccountInput{
+		Name:               req.Name,
+		Notes:              req.Notes,
+		Platform:           service.PlatformAnthropic,
+		Type:               service.AccountTypeAPIKey,
+		Credentials:        credentials,
+		Extra:              extra,
+		Concurrency:        req.Concurrency,
+		Priority:           req.Priority,
+		RateMultiplier:     req.RateMultiplier,
+		LoadFactor:         req.LoadFactor,
+		GroupIDs:           req.GroupIDs,
+		ExpiresAt:          req.ExpiresAt,
+		AutoPauseOnExpired: req.AutoPauseOnExpired,
+	})
+	if err != nil {
+		_ = inject.Delete(c.Request.Context(), deployment, false)
+		response.ErrorFrom(c, err)
+		return
+	}
+	// Do not let a half-authorized deployment enter the scheduler.
+	if _, err := h.adminService.SetAccountSchedulable(c.Request.Context(), created.ID, false); err != nil {
+		_ = inject.Delete(c.Request.Context(), deployment, false)
+		_ = h.adminService.DeleteAccount(c.Request.Context(), created.ID)
+		response.ErrorFrom(c, err)
+		return
+	}
+	created.Schedulable = false
+	response.Success(c, gin.H{
+		"account":    dto.AccountFromService(created),
+		"deployment": deployment,
+	})
+}
+
+// InjectAuthURL asks the container for a fresh PKCE authorization URL.
+// POST /admin/accounts/:id/inject/auth-url
+func (h *AccountHandler) InjectAuthURL(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), parseAccountID(c))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if _, err := injectDeployment(account); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	var req injectAuthRequest
+	_ = c.ShouldBindJSON(&req)
+	if req.Method == "" {
+		req.Method = "manual"
+	}
+	if req.Method == "voice" {
+		response.BadRequest(c, "voice authorization is not enabled")
+		return
+	}
+	if deployment, err := injectDeployment(account); err == nil && deployment.AuthKind == "setup-token" {
+		response.BadRequest(c, "this deployment accepts a Setup Token; no authorization URL is needed")
+		return
+	}
+	result, err := inject.AuthURL(c.Request.Context(), account, req.Method)
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_AUTH_URL_FAILED", err.Error()))
+		return
+	}
+	response.Success(c, result)
+}
+
+// InjectExchange completes OAuth inside the container, then flips the
+// deployment to its initialized/autostart profile.
+// POST /admin/accounts/:id/inject/authorize
+func (h *AccountHandler) InjectAuthorize(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	var req injectExchangeRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), parseAccountID(c))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	deployment, err := injectDeployment(account)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	var result map[string]any
+	if deployment.AuthKind == "setup-token" {
+		if strings.TrimSpace(req.Token) == "" {
+			response.BadRequest(c, "setup token is required")
+			return
+		}
+		result, err = inject.SetupToken(c.Request.Context(), account, req.Token, req.Email)
+	} else {
+		if strings.TrimSpace(req.Code) == "" {
+			response.BadRequest(c, "authorization code is required")
+			return
+		}
+		result, err = inject.Exchange(c.Request.Context(), account, req.Code)
+	}
+	if err != nil {
+		deployment.State = "auth_failed"
+		deployment.LastError = err.Error()
+		_, _ = h.updateInjectDeployment(c, account, deployment)
+		_, _ = h.adminService.SetAccountSchedulable(c.Request.Context(), account.ID, false)
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_AUTH_FAILED", err.Error()))
+		return
+	}
+	if err := inject.Finalize(c.Request.Context(), account); err != nil {
+		deployment.State = "finalize_failed"
+		deployment.LastError = err.Error()
+		_, _ = h.updateInjectDeployment(c, account, deployment)
+		_, _ = h.adminService.SetAccountSchedulable(c.Request.Context(), account.ID, false)
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_FINALIZE_FAILED", err.Error()))
+		return
+	}
+	deployment.State = "active"
+	deployment.LastError = ""
+	if email, ok := result["email"].(string); ok {
+		deployment.AuthEmail = email
+	}
+	updated, err := h.updateInjectDeployment(c, account, deployment)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if scheduled, err := h.adminService.SetAccountSchedulable(c.Request.Context(), account.ID, true); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	} else if scheduled != nil {
+		updated = scheduled
+	}
+	response.Success(c, gin.H{
+		"account":    dto.AccountFromService(updated),
+		"deployment": deployment,
+		"auth":       result,
+	})
+}
+
+// GetInjectStatus probes the app management endpoint and container health.
+// GET /admin/accounts/:id/inject/status
+func (h *AccountHandler) enrichInjectDeployment(c *gin.Context, account *service.Account, inject *service.ClaudeInjectService, status *service.ClaudeInjectStatus) {
+	if inject == nil || status == nil {
+		return
+	}
+	dep := status.Deployment
+	changed := false
+	if dep.ProxyID != 0 && (dep.ProxyHost == "" || dep.ProxyExitIP == "") {
+		if list, err := h.adminService.GetAllProxiesWithAccountCount(c.Request.Context()); err == nil {
+			for _, item := range list {
+				if item.ID == dep.ProxyID {
+					dep.ProxyHost, dep.ProxyPort = item.Host, item.Port
+					dep.ProxyExitIP, dep.ProxyCountry, dep.ProxyCountryCode = item.IPAddress, item.Country, item.CountryCode
+					changed = true
+					break
+				}
+			}
+		}
+		if dep.ProxyHost == "" {
+			if proxy, err := h.adminService.GetProxy(c.Request.Context(), dep.ProxyID); err == nil {
+				dep.ProxyHost, dep.ProxyPort = proxy.Host, proxy.Port
+				changed = true
+			}
+		}
+	}
+	if dep.VersionID == "" && dep.Image != "" {
+		for _, version := range inject.Versions() {
+			if version.Tag == dep.Image || (dep.ImageDigest != "" && version.ImageDigest == dep.ImageDigest) {
+				dep.VersionID, dep.VersionLabel = version.ID, version.Label
+				changed = true
+				break
+			}
+		}
+	}
+	if status.AuthEmail != "" && dep.AuthEmail != status.AuthEmail {
+		dep.AuthEmail = status.AuthEmail
+		changed = true
+	}
+	if changed {
+		if updated, err := h.updateInjectDeployment(c, account, dep); err == nil && updated != nil {
+			status.Deployment = dep
+		}
+	} else {
+		status.Deployment = dep
+	}
+}
+
+func (h *AccountHandler) GetInjectStatus(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), parseAccountID(c))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	status, err := inject.Status(c.Request.Context(), account)
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_STATUS_FAILED", err.Error()))
+		return
+	}
+	h.enrichInjectDeployment(c, account, inject, &status)
+	response.Success(c, status)
+}
+
+// RestartInject restarts only the app container, keeping volumes and auth.
+// POST /admin/accounts/:id/inject/restart
+func (h *AccountHandler) RestartInject(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), parseAccountID(c))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if err := inject.Restart(c.Request.Context(), account); err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_RESTART_FAILED", err.Error()))
+		return
+	}
+	response.Success(c, gin.H{"restarted": true})
+}
+
+// UpdateInject upgrades the image or updates the account concurrency.
+// PATCH /admin/accounts/:id/inject
+func (h *AccountHandler) UpdateInject(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	var req updateInjectRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), parseAccountID(c))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	deployment, err := injectDeployment(account)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	versionImage, versionLabel, versionCLI := "", "", ""
+	if strings.TrimSpace(req.VersionID) != "" {
+		found := false
+		for _, version := range inject.Versions() {
+			if version.ID != req.VersionID {
+				continue
+			}
+			if version.Status != "" && version.Status != "active" {
+				response.BadRequest(c, "selected claude-inject version is not active")
+				return
+			}
+			versionImage, versionLabel, versionCLI = version.Tag, version.Label, version.CLIVersion
+			found = true
+			break
+		}
+		if !found {
+			response.BadRequest(c, "selected claude-inject version was not found")
+			return
+		}
+	}
+	if versionImage != "" {
+		if err := inject.Update(c.Request.Context(), &deployment, versionImage, versionCLI); err != nil {
+			response.ErrorFrom(c, infraerrors.BadRequest("INJECT_UPDATE_FAILED", err.Error()))
+			return
+		}
+		deployment.VersionID = req.VersionID
+		deployment.VersionLabel = versionLabel
+		deployment.CLIVersion = versionCLI
+	} else if req.Image != "" {
+		if err := inject.Update(c.Request.Context(), &deployment, req.Image, req.CLIVersion); err != nil {
+			response.ErrorFrom(c, infraerrors.BadRequest("INJECT_UPDATE_FAILED", err.Error()))
+			return
+		}
+		if req.CLIVersion != "" {
+			deployment.CLIVersion = req.CLIVersion
+		}
+	}
+	if req.Concurrency != nil {
+		if _, err := h.adminService.UpdateAccount(c.Request.Context(), account.ID, &service.UpdateAccountInput{Concurrency: req.Concurrency}); err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+	}
+	updated, err := h.updateInjectDeployment(c, account, deployment)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, dto.AccountFromService(updated))
+}
+
+// UpdateInjectEgress rebinds one container account to a different SOCKS proxy.
+// It is separate from the image PATCH because it rewrites the egress secret,
+// recreates egress and restarts app; mixing it with an image update would make
+// the failure/rollback boundary ambiguous.
+func (h *AccountHandler) UpdateInjectEgress(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	var req updateInjectEgressRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.ProxyID == nil || *req.ProxyID <= 0 {
+		response.BadRequest(c, "inject.proxy_id is required")
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), parseAccountID(c))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if _, err := injectDeployment(account); err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	proxy, err := h.adminService.GetProxy(c.Request.Context(), *req.ProxyID)
+	if err != nil {
+		response.BadRequest(c, "selected proxy was not found")
+		return
+	}
+	if proxy.Protocol != "socks5" && proxy.Protocol != "socks5h" {
+		response.BadRequest(c, "container egress only supports socks5 or socks5h proxies")
+		return
+	}
+	if strings.TrimSpace(proxy.Host) == "" || proxy.Port <= 0 || proxy.Port > 65535 {
+		response.BadRequest(c, "selected proxy has no valid endpoint")
+		return
+	}
+	if !proxy.IsActive() || proxy.IsExpired(time.Now()) {
+		response.BadRequest(c, "selected proxy is not active or has expired")
+		return
+	}
+	if (proxy.Username == "") != (proxy.Password == "") {
+		response.BadRequest(c, "selected proxy must have both username and password, or neither")
+		return
+	}
+	test, err := h.adminService.TestProxy(c.Request.Context(), *req.ProxyID)
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_PROXY_TEST_FAILED", err.Error()))
+		return
+	}
+	if test == nil || !test.Success {
+		message := "selected proxy is not reachable"
+		if test != nil && test.Message != "" {
+			message = test.Message
+		}
+		response.BadRequest(c, message)
+		return
+	}
+	updatedDeployment, err := inject.RebindProxy(c.Request.Context(), account, proxy)
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_PROXY_UPDATE_FAILED", err.Error()))
+		return
+	}
+	applyInjectProxyProbeMetadata(&updatedDeployment, test)
+	updatedDeployment.UpdatedAt = time.Now().Unix()
+	updated, err := h.updateInjectDeployment(c, account, updatedDeployment)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, dto.AccountFromService(updated))
+}
+
+// DeleteInject removes containers and, by default, their volumes and secrets.
+// DELETE /admin/accounts/:id/inject?keep_volumes=true
+func (h *AccountHandler) DeleteInject(c *gin.Context) {
+	inject, err := h.requireInject()
+	if err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DISABLED", err.Error()))
+		return
+	}
+	account, err := h.adminService.GetAccount(c.Request.Context(), parseAccountID(c))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	deployment, err := injectDeployment(account)
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	keepVolumes := strings.EqualFold(c.Query("keep_volumes"), "true")
+	if err := inject.Delete(c.Request.Context(), deployment, keepVolumes); err != nil {
+		response.ErrorFrom(c, infraerrors.BadRequest("INJECT_DELETE_FAILED", err.Error()))
+		return
+	}
+	if err := h.adminService.DeleteAccount(c.Request.Context(), account.ID); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"deleted": true, "kept_volumes": keepVolumes})
+}
+
+func parseAccountID(c *gin.Context) int64 {
+	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
+	return id
 }
