@@ -22,7 +22,7 @@ func requestDetailColumns() []string {
 		"image_output_tokens", "image_output_cost", "input_cost", "output_cost", "cache_creation_cost",
 		"cache_read_cost", "total_cost", "actual_cost", "rate_multiplier", "billing_type", "billing_mode",
 		"service_tier", "reasoning_effort", "image_count", "image_size", "image_input_size", "image_output_size",
-		"image_size_source", "image_size_breakdown", "cache_ttl_overridden", "stream", "openai_ws_mode",
+		"image_size_source", "image_size_breakdown", "cache_ttl_overridden", "client_usage", "stream", "openai_ws_mode",
 		"user_agent", "ip_address",
 	}
 }
@@ -46,7 +46,7 @@ func successRequestDetailRow(at time.Time) []driver.Value {
 		int64(0), 0.0, 0.01, 0.02, 0.0,
 		0.0, 0.03, 0.04, 1.0, int64(0), "token",
 		"standard", nil, int64(0), nil, nil, nil,
-		nil, "{}", false, true, false,
+		nil, "{}", false, `{"input_tokens":1,"output_tokens":22,"cache_creation_tokens":3,"cache_read_tokens":7,"cache_creation_5m_tokens":3,"cache_creation_1h_tokens":0}`, true, false,
 		"ua", "127.0.0.1",
 	}
 }
@@ -62,7 +62,7 @@ func errorRequestDetailRow(at time.Time) []driver.Value {
 		int64(0), 0.0, 0.0, 0.0, 0.0,
 		0.0, 0.0, 0.0, 1.0, int64(0), nil,
 		nil, nil, int64(0), nil, nil, nil,
-		nil, "{}", false, false, false,
+		nil, "{}", false, nil, false, false,
 		"ua", "127.0.0.1",
 	}
 }
@@ -96,6 +96,10 @@ func TestOpsRepositoryListRequestDetailsSuccessOnly(t *testing.T) {
 	require.Equal(t, service.OpsRequestKindSuccess, items[0].Kind)
 	require.Equal(t, 11, items[0].InputTokens)
 	require.Nil(t, items[0].StatusCode)
+	require.NotNil(t, items[0].ClientUsage)
+	require.Equal(t, 1, items[0].ClientUsage.InputTokens)
+	require.Equal(t, 7, items[0].ClientUsage.CacheReadTokens)
+	require.Equal(t, 3, items[0].ClientUsage.CacheCreationTokens)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -127,6 +131,7 @@ func TestOpsRepositoryListRequestDetailsErrorOnly(t *testing.T) {
 	require.Equal(t, int64(8), *items[0].ErrorID)
 	require.Equal(t, 502, *items[0].StatusCode)
 	require.Equal(t, "upstream failed", items[0].ErrorMessage)
+	require.Nil(t, items[0].ClientUsage)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

@@ -712,7 +712,7 @@ export default {
           'Only applies to Anthropic API Key accounts. When enabled, messages/count_tokens are forwarded in passthrough mode with auth replacement only, while billing/concurrency/audit and safety filtering are preserved. Disable to roll back immediately.',
         usageNormalize: 'Usage normalization',
         usageNormalizeDesc:
-          'Only effective when Auto passthrough is enabled. When on, input is fixed to 1, output and cache_read keep upstream values, and cache_write is recomputed as (input + cache_read + cache_write) × ratio (rounded). The client response body is also rewritten.',
+          'Only effective when Auto passthrough is enabled. When on, input is fixed to 1, cache_write is recomputed as (input + cache_read + cache_write) × ratio (rounded), cache_read = total context − 1 − cache_write (total context is conserved), and output keeps the upstream value. Only the response body returned to the client is rewritten; billing on this platform still uses upstream values.',
         usageNormalizeRatio: 'Normalize ratio',
         usageNormalizeRatioDesc: 'Ratio for recomputing cache_write, range 0.01–1, default 0.3 (30%).',
         apiKeyAuthScheme: 'Upstream auth scheme',

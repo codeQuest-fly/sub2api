@@ -9,8 +9,9 @@ if [ "$(id -u)" = "0" ]; then
     # Use || true to avoid failure on read-only mounted files (e.g. config.yaml:ro)
     chown -R sub2api:sub2api /app/data 2>/dev/null || true
     # Re-invoke this script as sub2api so the flag-detection below
-    # also runs under the correct user.
-    exec su-exec sub2api "$0" "$@"
+    # also runs under the correct user. PGID lets deployments grant access to
+    # a host socket (for example the Docker socket) without running as root.
+    exec su-exec "sub2api:${PGID:-1000}" "$0" "$@"
 fi
 
 # Compatibility: if the first arg looks like a flag (e.g. --help),

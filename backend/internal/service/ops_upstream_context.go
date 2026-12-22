@@ -394,7 +394,15 @@ type OpsUpstreamErrorEvent struct {
 	SkipMonitoring bool `json:"-"`
 }
 
+func appendGatewayUpstreamError(c *gin.Context, account *Account, ev OpsUpstreamErrorEvent) {
+	appendOpsEvent(c, ev, account.IsClaudeInject())
+}
+
 func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
+	appendOpsEvent(c, ev, false)
+}
+
+func appendOpsEvent(c *gin.Context, ev OpsUpstreamErrorEvent, redactInject bool) {
 	if c == nil {
 		return
 	}
@@ -414,6 +422,17 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 	if ev.Message != "" {
 		ev.Message = sanitizeUpstreamErrorMessage(ev.Message)
 	}
+	// Match the existing rules before stripping free-form fields from the
+	// per-request history, including intermediate attempts that later recover.
+	checkSkipMonitoringForUpstreamEvent(c, &ev)
+	if redactInject {
+		ev.AccountName, ev.UpstreamURL, ev.UpstreamRequestID = "", "", ""
+		ev.Detail, ev.UpstreamResponseBody = "", ""
+		ev.Message = "Upstream request failed"
+		if ev.Kind == "inject_pool_warming_retry" {
+			ev.Message = "claude-inject worker is warming up"
+		}
+	}
 
 	var existing []*OpsUpstreamErrorEvent
 	if v, ok := c.Get(OpsUpstreamErrorsKey); ok {
@@ -422,11 +441,8 @@ func appendOpsUpstreamError(c *gin.Context, ev OpsUpstreamErrorEvent) {
 		}
 	}
 
-	evCopy := ev
-	existing = append(existing, &evCopy)
+	existing = append(existing, &ev)
 	c.Set(OpsUpstreamErrorsKey, existing)
-
-	checkSkipMonitoringForUpstreamEvent(c, &evCopy)
 }
 
 // checkSkipMonitoringForUpstreamEvent snapshots whether this attempt matches a

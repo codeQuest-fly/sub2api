@@ -325,6 +325,8 @@ export default {
     latency: 'Latency',
     latencyFirstToken: 'First',
     latencyDuration: 'Total',
+    clientUsage: 'Client Usage',
+    clientUsageHint: 'Normalized usage returned to the client; billing on this platform still uses upstream values',
     time: 'Time',
     ws: 'WS',
     stream: 'Stream',

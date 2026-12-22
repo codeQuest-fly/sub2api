@@ -90,6 +90,9 @@ type OpsRequestDetail struct {
 	OpenAIWSMode       bool    `json:"openai_ws_mode"`
 	UserAgent          *string `json:"user_agent,omitempty"`
 	IPAddress          *string `json:"ip_address,omitempty"`
+
+	// ClientUsage 是"用量规整"后返回给客户端的 usage；未改写时省略。
+	ClientUsage *UsageLogClientUsage `json:"client_usage,omitempty"`
 }
 
 type OpsRequestDetailFilter struct {

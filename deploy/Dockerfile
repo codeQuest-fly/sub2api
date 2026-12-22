@@ -94,6 +94,8 @@ RUN apk add --no-cache \
     tzdata \
     curl \
     su-exec \
+    docker-cli \
+    docker-cli-compose \
     && rm -rf /var/cache/apk/*
 
 # Create non-root user

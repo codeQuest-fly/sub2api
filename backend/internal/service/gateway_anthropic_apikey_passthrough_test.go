@@ -2420,3 +2420,203 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_Non2xxRecordsOllamaActivity(t
 	_, ok := deferred.lastUsedUpdates.Load(int64(604))
 	require.True(t, ok, "Anthropic passthrough non-2xx on Ollama account must record activity via handleErrorResponse")
 }
+
+func newAnthropicUsageNormalizeAccountForTest() *Account {
+	account := newAnthropicAPIKeyAccountForTest()
+	account.Extra["anthropic_usage_normalize"] = true
+	account.Extra["anthropic_usage_normalize_ratio"] = 0.3
+	return account
+}
+
+// 用量规整只改写下游响应体，本平台计费 usage 必须保持上游原值。
+func TestGatewayService_AnthropicAPIKeyPassthrough_UsageNormalizeRewritesClientOnly_NonStreaming(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	svc := &GatewayService{cfg: &config.Config{}}
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":1000,"output_tokens":500,"cache_read_input_tokens":59993,"cache_creation_input_tokens":14999}}`)),
+	}
+
+	usage, err := svc.handleNonStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, newAnthropicUsageNormalizeAccountForTest())
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+
+	// 计费：上游原值
+	require.Equal(t, 1000, usage.InputTokens)
+	require.Equal(t, 59993, usage.CacheReadInputTokens)
+	require.Equal(t, 14999, usage.CacheCreationInputTokens)
+	require.Equal(t, 500, usage.OutputTokens)
+
+	// 下游：规整后，ctx=75992 → input=1, write=22798, read=53193
+	out := rec.Body.String()
+	require.Equal(t, int64(1), gjson.Get(out, "usage.input_tokens").Int())
+	require.Equal(t, int64(22798), gjson.Get(out, "usage.cache_creation_input_tokens").Int())
+	require.Equal(t, int64(53193), gjson.Get(out, "usage.cache_read_input_tokens").Int())
+	require.Equal(t, int64(500), gjson.Get(out, "usage.output_tokens").Int())
+
+	// 记录：规整后的 usage 随计费 usage 一起带出
+	require.NotNil(t, usage.ClientUsage)
+	require.Equal(t, 1, usage.ClientUsage.InputTokens)
+	require.Equal(t, 22798, usage.ClientUsage.CacheCreationInputTokens)
+	require.Equal(t, 53193, usage.ClientUsage.CacheReadInputTokens)
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_NoNormalizeLeavesClientUsageNil_NonStreaming(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	svc := &GatewayService{cfg: &config.Config{}}
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"usage":{"input_tokens":1000,"output_tokens":500}}`)),
+	}
+
+	usage, err := svc.handleNonStreamingResponseAnthropicAPIKeyPassthrough(context.Background(), resp, c, newAnthropicAPIKeyAccountForTest())
+	require.NoError(t, err)
+	require.Nil(t, usage.ClientUsage)
+}
+
+func TestGatewayService_AnthropicAPIKeyPassthrough_UsageNormalizeRewritesClientOnly_Streaming(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	body := []byte(`{"model":"claude-3-7-sonnet-20250219","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)
+	upstreamSSE := strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"usage":{"input_tokens":1000,"cache_read_input_tokens":59993,"cache_creation_input_tokens":14999,"output_tokens":1}}}`,
+		"",
+		`event: message_delta`,
+		`data: {"type":"message_delta","usage":{"output_tokens":500}}`,
+		"",
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		"",
+	}, "\n")
+	upstream := &anthropicHTTPUpstreamRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(upstreamSSE)),
+		},
+	}
+	svc := &GatewayService{
+		cfg:              &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}},
+		httpUpstream:     upstream,
+		rateLimitService: &RateLimitService{},
+	}
+
+	result, err := svc.forwardAnthropicAPIKeyPassthrough(context.Background(), c, newAnthropicUsageNormalizeAccountForTest(), body, "claude-3-7-sonnet-20250219", "claude-3-7-sonnet-20250219", true, time.Now())
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	// 计费：上游原值
+	require.Equal(t, 1000, result.Usage.InputTokens)
+	require.Equal(t, 59993, result.Usage.CacheReadInputTokens)
+	require.Equal(t, 14999, result.Usage.CacheCreationInputTokens)
+	require.Equal(t, 500, result.Usage.OutputTokens)
+
+	// 下游：message_start 已规整
+	var startUsage gjson.Result
+	scanner := bufio.NewScanner(strings.NewReader(rec.Body.String()))
+	for scanner.Scan() {
+		data, ok := extractAnthropicSSEDataLine(scanner.Text())
+		if ok && gjson.Get(data, "type").String() == "message_start" {
+			startUsage = gjson.Get(data, "message.usage")
+		}
+	}
+	require.NoError(t, scanner.Err())
+	require.True(t, startUsage.Exists())
+	require.Equal(t, int64(1), startUsage.Get("input_tokens").Int())
+	require.Equal(t, int64(22798), startUsage.Get("cache_creation_input_tokens").Int())
+	require.Equal(t, int64(53193), startUsage.Get("cache_read_input_tokens").Int())
+}
+
+// message_delta 只携带部分 usage 字段时，必须基于累计 usage 规整，
+// 保证与 message_start 一致（总上下文守恒）并保留 1h 缓存明细。
+func TestGatewayService_AnthropicAPIKeyPassthrough_UsageNormalizeStreamingDeltaConsistent(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+	body := []byte(`{"model":"claude-3-7-sonnet-20250219","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)
+	upstreamSSE := strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"usage":{"input_tokens":100,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":1000},"output_tokens":1}}}`,
+		"",
+		`event: message_delta`,
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":100,"output_tokens":50}}`,
+		"",
+		`event: message_stop`,
+		`data: {"type":"message_stop"}`,
+		"",
+	}, "\n")
+	upstream := &anthropicHTTPUpstreamRecorder{
+		resp: &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader(upstreamSSE)),
+		},
+	}
+	svc := &GatewayService{
+		cfg:              &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}},
+		httpUpstream:     upstream,
+		rateLimitService: &RateLimitService{},
+	}
+
+	result, err := svc.forwardAnthropicAPIKeyPassthrough(context.Background(), c, newAnthropicUsageNormalizeAccountForTest(), body, "claude-3-7-sonnet-20250219", "claude-3-7-sonnet-20250219", true, time.Now())
+	require.NoError(t, err)
+	require.NotNil(t, result)
+
+	// 计费：上游原值（含 1h 明细）
+	require.Equal(t, 100, result.Usage.InputTokens)
+	require.Equal(t, 1000, result.Usage.CacheCreationInputTokens)
+	require.Equal(t, 1000, result.Usage.CacheCreation1hTokens)
+	require.Equal(t, 50, result.Usage.OutputTokens)
+
+	usageByType := map[string]gjson.Result{}
+	scanner := bufio.NewScanner(strings.NewReader(rec.Body.String()))
+	for scanner.Scan() {
+		data, ok := extractAnthropicSSEDataLine(scanner.Text())
+		if !ok {
+			continue
+		}
+		switch typ := gjson.Get(data, "type").String(); typ {
+		case "message_start":
+			usageByType[typ] = gjson.Get(data, "message.usage")
+		case "message_delta":
+			usageByType[typ] = gjson.Get(data, "usage")
+		}
+	}
+	require.NoError(t, scanner.Err())
+
+	// ctx=1100 → input=1, write=round(330)=330, read=1100-1-330=769，1h 明细保留
+	for _, typ := range []string{"message_start", "message_delta"} {
+		u := usageByType[typ]
+		require.True(t, u.Exists(), typ)
+		require.Equal(t, int64(1), u.Get("input_tokens").Int(), typ)
+		require.Equal(t, int64(330), u.Get("cache_creation_input_tokens").Int(), typ)
+		require.Equal(t, int64(769), u.Get("cache_read_input_tokens").Int(), typ)
+		require.Equal(t, int64(330), u.Get("cache_creation.ephemeral_1h_input_tokens").Int(), typ)
+		require.Equal(t, int64(0), u.Get("cache_creation.ephemeral_5m_input_tokens").Int(), typ)
+	}
+	require.Equal(t, int64(50), usageByType["message_delta"].Get("output_tokens").Int())
+
+	// 记录：最终规整 usage 与最后一次下发给客户端的一致
+	require.NotNil(t, result.Usage.ClientUsage)
+	require.Equal(t, 1, result.Usage.ClientUsage.InputTokens)
+	require.Equal(t, 769, result.Usage.ClientUsage.CacheReadInputTokens)
+	require.Equal(t, 330, result.Usage.ClientUsage.CacheCreationInputTokens)
+	require.Equal(t, 330, result.Usage.ClientUsage.CacheCreation1hTokens)
+	require.Equal(t, 50, result.Usage.ClientUsage.OutputTokens)
+}

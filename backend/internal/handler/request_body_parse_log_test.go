@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func loggedFields(t *testing.T, logs *observer.ObservedLogs) map[string]any {
 	fields := map[string]any{}
 	for _, f := range entries[0].Context {
 		switch f.Key {
-		case "body_len":
+		case "body_len", "syntax_offset":
 			fields[f.Key] = int(f.Integer)
 		case "error":
 			fields[f.Key] = f.Interface.(error).Error()
@@ -43,8 +44,7 @@ func TestLogRequestBodyParseFailure_DerivesErrorWhenNil(t *testing.T) {
 
 	fields := loggedFields(t, logs)
 	require.Equal(t, len(body), fields["body_len"])
-	require.Contains(t, fields["error"], "invalid json")
-	require.Contains(t, fields["error"], "offset=11")
+	require.Equal(t, 11, fields["syntax_offset"])
 }
 
 func TestLogRequestBodyParseFailure_ShortBodyHasNoTail(t *testing.T) {
@@ -54,43 +54,28 @@ func TestLogRequestBodyParseFailure_ShortBodyHasNoTail(t *testing.T) {
 	logRequestBodyParseFailure(log, body, nil)
 
 	fields := loggedFields(t, logs)
-	require.Contains(t, fields, "body_head")
+	require.NotContains(t, fields, "body_head")
 	require.NotContains(t, fields, "body_tail")
-	require.Contains(t, fields["body_head"].(string), `{\"broken\":`)
 }
 
-func TestLogRequestBodyParseFailure_LargeBodyBoundedSnippets(t *testing.T) {
+func TestLogRequestBodyParseFailure_LargeBodyNoSnippets(t *testing.T) {
 	log, logs := newObservedLogger(t)
-	// ~1MB body: head must show the structural prefix, tail the trailing bytes,
-	// and neither snippet may exceed the configured bound (plus quoting overhead).
 	body := []byte(`{"model":"claude-sonnet-4-6","big":"` + strings.Repeat("A", 1<<20) + `"`)
 
 	logRequestBodyParseFailure(log, body, nil)
 
 	fields := loggedFields(t, logs)
 	require.Equal(t, len(body), fields["body_len"])
-	head := fields["body_head"].(string)
-	tail := fields["body_tail"].(string)
-	require.Contains(t, head, "claude-sonnet-4-6")
-	require.Contains(t, tail, "AAA")
-	require.NotContains(t, tail, "claude-sonnet-4-6")
-	// strconv.Quote adds surrounding quotes and escapes; 4x is a generous cap.
-	require.LessOrEqual(t, len(head), parseFailureSnippetLen*4)
-	require.LessOrEqual(t, len(tail), parseFailureSnippetLen*4)
+	require.NotContains(t, fields, "body_head")
+	require.NotContains(t, fields, "body_tail")
 }
 
-func TestLogRequestBodyParseFailure_EscapesControlCharacters(t *testing.T) {
+func TestLogRequestBodyParseFailure_DropsParserMessage(t *testing.T) {
 	log, logs := newObservedLogger(t)
 	body := []byte("{\"model\":\x01\n\"x\"}")
 
-	logRequestBodyParseFailure(log, body, nil)
-
-	fields := loggedFields(t, logs)
-	head := fields["body_head"].(string)
-	require.NotContains(t, head, "\n")
-	require.NotContains(t, head, "\x01")
-	require.Contains(t, head, `\n`)
-	require.Contains(t, head, `\x01`)
+	logRequestBodyParseFailure(log, body, errors.New("private-input\n"))
+	require.Equal(t, map[string]any{"body_len": len(body)}, loggedFields(t, logs))
 }
 
 func TestLogRequestBodyParseFailure_NilLoggerNoPanic(t *testing.T) {

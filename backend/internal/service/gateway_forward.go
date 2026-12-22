@@ -31,6 +31,14 @@ const (
 	// 最大重试耗时（包含请求本身耗时 + 退避等待时间）。
 	// 用于防止极端情况下 goroutine 长时间堆积导致资源耗尽。
 	maxRetryElapsed = 10 * time.Second
+
+	// claude-inject is cold by default. Its first request starts a worker and
+	// intentionally returns 503 pool_warming. Keep that request on the same
+	// account until the worker is usable instead of failing over or pausing the
+	// account.
+	injectWarmupMaxElapsed  = 60 * time.Second
+	injectWarmupMaxAttempts = 30
+	injectWarmupDefaultWait = 2 * time.Second
 )
 
 func (s *GatewayService) shouldRetryUpstreamError(account *Account, statusCode int) bool {
@@ -65,6 +73,26 @@ func retryBackoffDelay(attempt int) time.Duration {
 	return delay
 }
 
+func isInjectPoolWarmingResponse(body []byte) bool {
+	lower := strings.ToLower(string(body))
+	return strings.Contains(lower, "pool_warming") || strings.Contains(lower, "no pool slot is ready")
+}
+
+func injectWarmupRetryDelay(headers http.Header) time.Duration {
+	raw := strings.TrimSpace(headers.Get("Retry-After"))
+	if raw == "" {
+		return injectWarmupDefaultWait
+	}
+	seconds, err := strconv.Atoi(raw)
+	if err != nil || seconds <= 0 {
+		return injectWarmupDefaultWait
+	}
+	if seconds > 10 {
+		seconds = 10
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 func sleepWithContext(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return nil
@@ -97,6 +125,12 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// service_tier. Attach it at this shared boundary so passthrough, OAuth and
 	// partial-stream results all use the same billing and usage-log path.
 	defer func() {
+		if err != nil && account.IsClaudeInject() {
+			var fail *UpstreamFailoverError
+			if errors.As(err, &fail) {
+				fail.RedactUpstreamMessage = true
+			}
+		}
 		if result != nil {
 			if tier := anthropicSpeedServiceTier(account, parsed.Speed, anthropicSpeedModel(parsed, result)); tier != nil {
 				result.ServiceTier = tier
@@ -116,7 +150,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		if passthroughModel != "" {
 			if mappedModel := account.GetMappedModel(passthroughModel); mappedModel != passthroughModel {
 				passthroughBody = s.replaceModelInBody(passthroughBody, mappedModel)
-				logger.LegacyPrintf("service.gateway", "Passthrough model mapping: %s -> %s (account: %s)", parsed.Model, mappedModel, account.Name)
+				logger.LegacyPrintf("service.gateway", "Passthrough model mapping: %s -> %s (account: %d)", parsed.Model, mappedModel, account.ID)
 				passthroughModel = mappedModel
 			}
 		}
@@ -168,14 +202,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	reqStream := parsed.Stream
 	originalModel := reqModel
 
-	// === DEBUG: 打印客户端原始请求（headers + body 摘要）===
-	if c != nil {
-		s.debugLogGatewaySnapshot("CLIENT_ORIGINAL", c.Request.Header, body, map[string]string{
-			"account":      fmt.Sprintf("%d(%s)", account.ID, account.Name),
-			"account_type": string(account.Type),
-			"model":        reqModel,
-			"stream":       strconv.FormatBool(reqStream),
-		})
+	if c != nil && c.Request != nil {
+		s.debugLogGatewaySnapshot("CLIENT_ORIGINAL", len(c.Request.Header), len(body), reqStream)
 	}
 
 	// Claude Code 客户端判定：UA 匹配 claude-cli/* 且携带 metadata.user_id。
@@ -316,7 +344,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 		reqModel = mappedModel
 		parsed.Model = mappedModel
-		logger.LegacyPrintf("service.gateway", "Model mapping applied: %s -> %s (account: %s, source=%s)", originalModel, mappedModel, account.Name, mappingSource)
+		logger.LegacyPrintf("service.gateway", "Model mapping applied: %s -> %s (account: %d, source=%s)", originalModel, mappedModel, account.ID, mappingSource)
 	}
 
 	if s.shouldInjectAnthropicCacheTTL1h(ctx, account) {
@@ -343,8 +371,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	tlsProfile := s.tlsFPProfileService.ResolveTLSProfile(account)
 
 	// 调试日志：记录即将转发的账号信息
-	logger.LegacyPrintf("service.gateway", "[Forward] Using account: ID=%d Name=%s Platform=%s Type=%s TLSFingerprint=%v Proxy=%s",
-		account.ID, account.Name, account.Platform, account.Type, tlsProfile, proxyURL)
+	logger.LegacyPrintf("service.gateway", "[Forward] Using account: ID=%d Platform=%s Type=%s proxy_configured=%t",
+		account.ID, account.Platform, account.Type, proxyURL != "")
 	// Pre-filter: strip empty text blocks (including nested in tool_result) to prevent upstream 400.
 	if err := replaceBody(StripEmptyTextBlocks(body)); err != nil {
 		return nil, err
@@ -384,7 +412,13 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	var resp *http.Response
 	lastWireBody := body
 	retryStart := time.Now()
-	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
+	injectWarmupStart := time.Now()
+	injectWarmupAttempts := 0
+	maxAttempts := maxRetryAttempts
+	if account.IsClaudeInject() {
+		maxAttempts = injectWarmupMaxAttempts
+	}
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		// 构建上游请求（每次重试需要重新构建，因为请求体需要重新读取）
 		upstreamCtx, releaseUpstreamCtx := detachStreamUpstreamContext(ctx, reqStream)
 		upstreamReq, wireBody, err := s.buildUpstreamRequest(upstreamCtx, c, account, body, token, tokenType, reqModel, reqStream, shouldMimicClaudeCode)
@@ -406,9 +440,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				scheduleOllamaCloudUsageActivity(s.deferredService, account)
 			}
 			// Ensure the client receives an error response (handlers assume Forward writes on non-failover errors).
-			safeErr := sanitizeUpstreamErrorMessage(err.Error())
+			safeErr := gatewayTransportMessage(account, err)
 			setOpsUpstreamError(c, 0, safeErr, "")
-			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 				Platform:           account.Platform,
 				AccountID:          account.ID,
 				AccountName:        account.Name,
@@ -434,7 +468,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				_ = resp.Body.Close()
 
 				if s.shouldRectifySignatureError(ctx, account, respBody, reqModel) {
-					appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+					appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 						Platform:           account.Platform,
 						AccountID:          account.ID,
 						AccountName:        account.Name,
@@ -480,6 +514,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					if buildErr == nil {
 						retryResp, retryErr := s.httpUpstream.DoWithTLS(retryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
 						if retryErr == nil {
+							if fail := checkInjectRuntimeResponse(c, account, retryResp); fail != nil {
+								return nil, fail
+							}
 							if retryResp.StatusCode < 400 {
 								// 重试请求被上游接受后同步 ParsedRequest，保证 usage/日志看到真实请求体。
 								lastWireBody = retryWireBody
@@ -495,7 +532,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 							retryRespBody, retryReadErr := s.readUpstreamErrorBody(retryResp)
 							_ = retryResp.Body.Close()
 							if retryReadErr == nil && retryResp.StatusCode == 400 && s.isSignatureErrorPattern(ctx, account, retryRespBody) {
-								appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+								appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 									Platform:           account.Platform,
 									AccountID:          account.ID,
 									AccountName:        account.Name,
@@ -521,6 +558,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 									if buildErr2 == nil {
 										retryResp2, retryErr2 := s.httpUpstream.DoWithTLS(retryReq2, proxyURL, account.ID, account.Concurrency, tlsProfile)
 										if retryErr2 == nil {
+											if fail := checkInjectRuntimeResponse(c, account, retryResp2); fail != nil {
+												return nil, fail
+											}
 											if retryResp2.StatusCode < 400 {
 												// 二阶段工具块降级成功时也必须更新当前 body。
 												lastWireBody = retryWireBody2
@@ -535,7 +575,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 										if retryResp2 != nil && retryResp2.Body != nil {
 											_ = retryResp2.Body.Close()
 										}
-										appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+										appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 											Platform:           account.Platform,
 											AccountID:          account.ID,
 											AccountName:        account.Name,
@@ -544,9 +584,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 											Kind:               "signature_retry_tools_request_error",
 											Message:            sanitizeUpstreamErrorMessage(retryErr2.Error()),
 										})
-										logger.LegacyPrintf("service.gateway", "Account %d: tool-downgrade signature retry failed: %v", account.ID, retryErr2)
+										logger.LegacyPrintf("service.gateway", "Account %d: tool-downgrade signature retry failed: %T", account.ID, retryErr2)
 									} else {
-										logger.LegacyPrintf("service.gateway", "Account %d: tool-downgrade signature retry build failed: %v", account.ID, buildErr2)
+										logger.LegacyPrintf("service.gateway", "Account %d: tool-downgrade signature retry build failed: %T", account.ID, buildErr2)
 									}
 								}
 							}
@@ -562,9 +602,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 						if retryResp != nil && retryResp.Body != nil {
 							_ = retryResp.Body.Close()
 						}
-						logger.LegacyPrintf("service.gateway", "Account %d: signature error retry failed: %v", account.ID, retryErr)
+						logger.LegacyPrintf("service.gateway", "Account %d: signature error retry failed: %T", account.ID, retryErr)
 					} else {
-						logger.LegacyPrintf("service.gateway", "Account %d: signature error retry build request failed: %v", account.ID, buildErr)
+						logger.LegacyPrintf("service.gateway", "Account %d: signature error retry build request failed: %T", account.ID, buildErr)
 					}
 
 					// Retry failed: restore original response body and continue handling.
@@ -574,7 +614,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				// 不是签名错误（或整流器已关闭），继续检查 budget 约束
 				errMsg := extractUpstreamErrorMessage(respBody)
 				if isThinkingBudgetConstraintError(errMsg) && s.settingService.IsBudgetRectifierEnabled(ctx) {
-					appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+					appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 						Platform:           account.Platform,
 						AccountID:          account.ID,
 						AccountName:        account.Name,
@@ -600,6 +640,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 						if buildErr == nil {
 							budgetRetryResp, retryErr := s.httpUpstream.DoWithTLS(budgetRetryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
 							if retryErr == nil {
+								if fail := checkInjectRuntimeResponse(c, account, budgetRetryResp); fail != nil {
+									return nil, fail
+								}
 								if budgetRetryResp.StatusCode < 400 {
 									// budget 修正请求成功后，ParsedRequest 也要描述被接受的修正版。
 									lastWireBody = budgetWireBody
@@ -614,13 +657,54 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 							if budgetRetryResp != nil && budgetRetryResp.Body != nil {
 								_ = budgetRetryResp.Body.Close()
 							}
-							logger.LegacyPrintf("service.gateway", "Account %d: budget rectifier retry failed: %v", account.ID, retryErr)
+							logger.LegacyPrintf("service.gateway", "Account %d: budget rectifier retry failed: %T", account.ID, retryErr)
 						} else {
-							logger.LegacyPrintf("service.gateway", "Account %d: budget rectifier retry build failed: %v", account.ID, buildErr)
+							logger.LegacyPrintf("service.gateway", "Account %d: budget rectifier retry build failed: %T", account.ID, buildErr)
 						}
 					}
 				}
 
+				resp.Body = io.NopCloser(bytes.NewReader(respBody))
+			}
+		}
+
+		if fail := checkInjectRuntimeResponse(c, account, resp); fail != nil {
+			return nil, fail
+		}
+
+		// claude-inject cold start: the app starts a worker on the first request
+		// and returns 503 pool_warming. Retry the same account for a bounded
+		// period; do not fail over or mark the account temp-unschedulable.
+		if account.IsClaudeInject() && resp.StatusCode == http.StatusServiceUnavailable {
+			respBody, readErr := s.readUpstreamErrorBody(resp)
+			if readErr == nil {
+				_ = resp.Body.Close()
+				if isInjectPoolWarmingResponse(respBody) {
+					if injectWarmupAttempts < injectWarmupMaxAttempts && time.Since(injectWarmupStart) < injectWarmupMaxElapsed {
+						injectWarmupAttempts++
+						delay := injectWarmupRetryDelay(resp.Header)
+						appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
+							Platform:           account.Platform,
+							AccountID:          account.ID,
+							AccountName:        account.Name,
+							UpstreamStatusCode: resp.StatusCode,
+							UpstreamRequestID:  resp.Header.Get("x-request-id"),
+							UpstreamURL:        safeUpstreamURL(upstreamReq.URL.String()),
+							Kind:               "inject_pool_warming_retry",
+							Message:            "claude-inject worker is warming up",
+						})
+						logger.LegacyPrintf("service.gateway", "Account %d: inject pool_warming, retry %d after %v (elapsed=%v/%v)",
+							account.ID, injectWarmupAttempts, delay, time.Since(injectWarmupStart), injectWarmupMaxElapsed)
+						if err := sleepWithContext(ctx, delay); err != nil {
+							return nil, err
+						}
+						continue
+					}
+				}
+			}
+			// Preserve the response for normal error handling if the bounded
+			// warm-up retry budget is exhausted.
+			if readErr == nil {
 				resp.Body = io.NopCloser(bytes.NewReader(respBody))
 			}
 		}
@@ -644,7 +728,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 
 				respBody, _ := s.readUpstreamErrorBody(resp)
 				_ = resp.Body.Close()
-				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+				appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 					Platform:           account.Platform,
 					AccountID:          account.ID,
 					AccountName:        account.Name,
@@ -694,11 +778,10 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
 			// 调试日志：打印重试耗尽后的错误响应
-			logger.LegacyPrintf("service.gateway", "[Forward] Upstream error (retry exhausted, failover): Account=%d(%s) Status=%d RequestID=%s Body=%s",
-				account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(respBody), 1000))
+			logger.LegacyPrintf("service.gateway", "[Forward] retry exhausted: account=%d status=%d", account.ID, resp.StatusCode)
 
 			s.handleRetryExhaustedSideEffects(ctx, resp, account)
-			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 				Platform:           account.Platform,
 				AccountID:          account.ID,
 				AccountName:        account.Name,
@@ -729,11 +812,10 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
 		// 调试日志：打印上游错误响应
-		logger.LegacyPrintf("service.gateway", "[Forward] Upstream error (failover): Account=%d(%s) Status=%d RequestID=%s Body=%s",
-			account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(respBody), 1000))
+		logger.LegacyPrintf("service.gateway", "[Forward] failover: account=%d status=%d", account.ID, resp.StatusCode)
 
 		s.handleFailoverSideEffects(ctx, resp, account, reqModel)
-		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 			Platform:           account.Platform,
 			AccountID:          account.ID,
 			UpstreamStatusCode: resp.StatusCode,
@@ -775,7 +857,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					}
 					upstreamDetail = truncateString(string(respBody), maxBytes)
 				}
-				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+				appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 					Platform:           account.Platform,
 					AccountID:          account.ID,
 					AccountName:        account.Name,
@@ -786,7 +868,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					Detail:             upstreamDetail,
 				})
 
-				if s.cfg.Gateway.LogUpstreamErrorBody {
+				if !account.IsClaudeInject() && s.cfg.Gateway.LogUpstreamErrorBody {
 					logger.LegacyPrintf("service.gateway",
 						"Account %d: 400 error, attempting failover: %s",
 						account.ID,
@@ -851,7 +933,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					upstreamDetail = truncateString(sseErr.RawData, maxBytes)
 				}
 
-				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+				appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 					Platform:           account.Platform,
 					AccountID:          account.ID,
 					AccountName:        account.Name,
@@ -862,11 +944,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					Detail:             upstreamDetail,
 				})
 
-				logger.LegacyPrintf("service.gateway",
-					"[Forward] SSE error event in stream: Account=%d(%s) RequestID=%s Body=%s",
-					account.ID, account.Name, resp.Header.Get("x-request-id"),
-					truncateString(sseErr.RawData, 1000),
-				)
+				logger.LegacyPrintf("service.gateway", "[Forward] SSE error: account=%d status=%d", account.ID, semanticStatus)
 
 				return nil, &UpstreamFailoverError{
 					StatusCode:   semanticStatus,

@@ -181,6 +181,8 @@ type UsageLog struct {
 	// (e.g. the session_id / X-Session-Id headers). Nil when the client sent no
 	// valid session header. It is never derived from prompt_cache_key or content.
 	SessionID *string
+	// ClientUsage 是"用量规整"后返回给客户端的 usage 快照；未开启规整时为 nil。
+	ClientUsage *UsageLogClientUsage
 
 	// Cache TTL Override 标记（管理员强制替换了缓存 TTL 计费）
 	CacheTTLOverridden bool
@@ -229,4 +231,29 @@ func (u *UsageLog) SyncRequestTypeAndLegacyFields() {
 	requestType := u.EffectiveRequestType()
 	u.RequestType = requestType
 	u.Stream, u.OpenAIWSMode = ApplyLegacyRequestFields(requestType, u.Stream, u.OpenAIWSMode)
+}
+
+// UsageLogClientUsage 记录返回给客户端的（规整后）usage，仅用于展示和对账，不参与计费。
+type UsageLogClientUsage struct {
+	InputTokens           int `json:"input_tokens"`
+	OutputTokens          int `json:"output_tokens"`
+	CacheCreationTokens   int `json:"cache_creation_tokens"`
+	CacheReadTokens       int `json:"cache_read_tokens"`
+	CacheCreation5mTokens int `json:"cache_creation_5m_tokens"`
+	CacheCreation1hTokens int `json:"cache_creation_1h_tokens"`
+}
+
+// usageLogClientUsageFromClaude 把规整后的 ClaudeUsage 转为记录用快照；nil 表示未改写。
+func usageLogClientUsageFromClaude(u *ClaudeUsage) *UsageLogClientUsage {
+	if u == nil {
+		return nil
+	}
+	return &UsageLogClientUsage{
+		InputTokens:           u.InputTokens,
+		OutputTokens:          u.OutputTokens,
+		CacheCreationTokens:   u.CacheCreationInputTokens,
+		CacheReadTokens:       u.CacheReadInputTokens,
+		CacheCreation5mTokens: u.CacheCreation5mTokens,
+		CacheCreation1hTokens: u.CacheCreation1hTokens,
+	}
 }

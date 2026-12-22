@@ -28,7 +28,7 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		if reqModel := parsed.Model; reqModel != "" {
 			if mappedModel := account.GetMappedModel(reqModel); mappedModel != reqModel {
 				passthroughBody = s.replaceModelInBody(passthroughBody, mappedModel)
-				logger.LegacyPrintf("service.gateway", "CountTokens passthrough model mapping: %s -> %s (account: %s)", reqModel, mappedModel, account.Name)
+				logger.LegacyPrintf("service.gateway", "CountTokens passthrough model mapping: %s -> %s (account: %d)", reqModel, mappedModel, account.ID)
 			}
 		}
 		return s.forwardCountTokensAnthropicAPIKeyPassthrough(ctx, c, account, passthroughBody)
@@ -113,7 +113,7 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 			}
 			reqModel = mappedModel
 			parsed.Model = mappedModel
-			logger.LegacyPrintf("service.gateway", "CountTokens model mapping applied: %s -> %s (account: %s, source=%s)", originalReqModel, mappedModel, account.Name, mappingSource)
+			logger.LegacyPrintf("service.gateway", "CountTokens model mapping applied: %s -> %s (account: %d, source=%s)", originalReqModel, mappedModel, account.ID, mappingSource)
 		}
 	}
 
@@ -144,8 +144,11 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 	// 发送请求
 	resp, err := s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
 	if err != nil {
-		setOpsUpstreamError(c, 0, sanitizeUpstreamErrorMessage(err.Error()), "")
+		setOpsUpstreamError(c, 0, gatewayTransportMessage(account, err), "")
 		s.countTokensError(c, http.StatusBadGateway, "upstream_error", "Request failed")
+		if account.IsClaudeInject() {
+			return fmt.Errorf("upstream request failed: %s", sanitizeStreamError(err))
+		}
 		return fmt.Errorf("upstream request failed: %w", err)
 	}
 
@@ -210,10 +213,11 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 			}
 			upstreamDetail = truncateString(string(respBody), maxBytes)
 		}
+		upstreamMsg, upstreamDetail = gatewayErrorDiagnostics(account, upstreamMsg, upstreamDetail)
 		setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 
 		// 记录上游错误摘要便于排障（不回显请求内容）
-		if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+		if !account.IsClaudeInject() && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 			logger.LegacyPrintf("service.gateway",
 				"count_tokens upstream error %d (account=%d platform=%s type=%s): %s",
 				resp.StatusCode,
@@ -268,8 +272,8 @@ func (s *GatewayService) forwardCountTokensAnthropicAPIKeyPassthrough(ctx contex
 
 	resp, err := s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, s.tlsFPProfileService.ResolveTLSProfile(account))
 	if err != nil {
-		setOpsUpstreamError(c, 0, sanitizeUpstreamErrorMessage(err.Error()), "")
-		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		setOpsUpstreamError(c, 0, gatewayTransportMessage(account, err), "")
+		appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 			Platform:           account.Platform,
 			AccountID:          account.ID,
 			AccountName:        account.Name,
@@ -280,6 +284,9 @@ func (s *GatewayService) forwardCountTokensAnthropicAPIKeyPassthrough(ctx contex
 			Message:            sanitizeUpstreamErrorMessage(err.Error()),
 		})
 		s.countTokensError(c, http.StatusBadGateway, "upstream_error", "Request failed")
+		if account.IsClaudeInject() {
+			return fmt.Errorf("upstream request failed: %s", sanitizeStreamError(err))
+		}
 		return fmt.Errorf("upstream request failed: %w", err)
 	}
 
@@ -308,8 +315,7 @@ func (s *GatewayService) forwardCountTokensAnthropicAPIKeyPassthrough(ctx contex
 		// 返回 nil 避免 handler 层记录为错误，也不设置 ops 上游错误上下文。
 		if isCountTokensUnsupported404(resp.StatusCode, respBody) {
 			logger.LegacyPrintf("service.gateway",
-				"[count_tokens] Upstream does not support count_tokens (404), returning 404: account=%d name=%s msg=%s",
-				account.ID, account.Name, truncateString(upstreamMsg, 512))
+				"[count_tokens] Upstream does not support count_tokens (404): account=%d", account.ID)
 			s.countTokensError(c, http.StatusNotFound, "not_found_error", "count_tokens endpoint is not supported by upstream")
 			return nil
 		}
@@ -322,8 +328,7 @@ func (s *GatewayService) forwardCountTokensAnthropicAPIKeyPassthrough(ctx contex
 			}
 			upstreamDetail = truncateString(string(respBody), maxBytes)
 		}
-		setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
-		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 			Platform:           account.Platform,
 			AccountID:          account.ID,
 			AccountName:        account.Name,
@@ -335,6 +340,8 @@ func (s *GatewayService) forwardCountTokensAnthropicAPIKeyPassthrough(ctx contex
 			Message:            upstreamMsg,
 			Detail:             upstreamDetail,
 		})
+		upstreamMsg, upstreamDetail = gatewayErrorDiagnostics(account, upstreamMsg, upstreamDetail)
+		setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 
 		errMsg := "Upstream request failed"
 		switch resp.StatusCode {
@@ -370,7 +377,7 @@ func (s *GatewayService) buildCountTokensRequestAnthropicAPIKeyPassthrough(
 	targetURL := claudeAPICountTokensURL
 	baseURL := account.GetBaseURL()
 	if baseURL != "" {
-		validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+		validatedURL, err := s.validateUpstreamBaseURLForAccount(baseURL, account)
 		if err != nil {
 			return nil, err
 		}
@@ -438,7 +445,7 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 	if account.Type == AccountTypeAPIKey {
 		baseURL := account.GetBaseURL()
 		if baseURL != "" {
-			validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+			validatedURL, err := s.validateUpstreamBaseURLForAccount(baseURL, account)
 			if err != nil {
 				return nil, nil, err
 			}

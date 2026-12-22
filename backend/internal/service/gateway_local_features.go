@@ -25,8 +25,11 @@ const (
 	anthropicMessageIDRewriteModeAll      = "all"
 )
 
-// normalizeAnthropicPassthroughUsage applies the account-level usage policy
-// while preserving the original cache-read and output counts.
+// normalizeAnthropicPassthroughUsage applies the account-level usage policy.
+// It only shapes the usage returned to the client; billing keeps upstream values.
+// The total context (input + cache_read + cache_write) is conserved: input is
+// fixed to 1, cache_write is recomputed as round(ctx*ratio), and cache_read
+// takes the remainder so that 1 + cache_read + cache_write == ctx. Output is unchanged.
 func normalizeAnthropicPassthroughUsage(usage *ClaudeUsage, ratios ...float64) {
 	if usage == nil {
 		return
@@ -44,9 +47,14 @@ func normalizeAnthropicPassthroughUsage(usage *ClaudeUsage, ratios ...float64) {
 	if newCacheWrite < 0 {
 		newCacheWrite = 0
 	}
+	// input 固定占用 1 个 token，cache_write 最多只能占剩余部分。
+	if maxCacheWrite := max(ctx-1, 0); newCacheWrite > maxCacheWrite {
+		newCacheWrite = maxCacheWrite
+	}
 	orig5m := usage.CacheCreation5mTokens
 	orig1h := usage.CacheCreation1hTokens
 	usage.InputTokens = 1
+	usage.CacheReadInputTokens = max(ctx-1-newCacheWrite, 0)
 	usage.CacheCreationInputTokens = newCacheWrite
 	switch {
 	case newCacheWrite == 0:
@@ -531,39 +539,21 @@ func rewriteAnthropicUsageInSSEData(data string, usage *ClaudeUsage) (string, bo
 	return string(rewritten), true
 }
 
-func rewriteAnthropicUsageInSSEDataNormalized(data string, ratio float64) (string, bool) {
-	if !strings.Contains(data, `"input_tokens"`) {
-		return data, false
+// rewriteAnthropicUsageInSSEDataNormalized 用跨事件累计的上游 usage 规整当前 SSE 事件中的 usage。
+// 不能只看单个事件：message_delta 往往只带 input/output，单独规整会把总上下文算小，
+// 且逐事件反序列化拿不到嵌套的 5m/1h 明细。返回改写后的数据和规整后的 usage。
+func rewriteAnthropicUsageInSSEDataNormalized(data string, accumulated *ClaudeUsage, ratio float64) (string, *ClaudeUsage, bool) {
+	if accumulated == nil || !strings.Contains(data, `"input_tokens"`) {
+		return data, nil, false
 	}
-	eventUsage := extractUsageFromSSEEvent([]byte(data))
-	if eventUsage == nil {
-		return data, false
-	}
-	normalizeAnthropicPassthroughUsage(eventUsage, ratio)
-	rewritten := rewriteAnthropicUsageInBodyNested([]byte(data), eventUsage)
+	normalized := *accumulated
+	normalized.ClientUsage = nil
+	normalizeAnthropicPassthroughUsage(&normalized, ratio)
+	rewritten := rewriteAnthropicUsageInBodyNested([]byte(data), &normalized)
 	if len(rewritten) == 0 {
-		return data, false
+		return data, nil, false
 	}
-	return string(rewritten), true
-}
-
-func extractUsageFromSSEEvent(data []byte) *ClaudeUsage {
-	var top struct {
-		Usage   *ClaudeUsage `json:"usage"`
-		Message *struct {
-			Usage *ClaudeUsage `json:"usage"`
-		} `json:"message"`
-	}
-	if err := json.Unmarshal(data, &top); err != nil {
-		return nil
-	}
-	if top.Usage != nil {
-		return top.Usage
-	}
-	if top.Message != nil {
-		return top.Message.Usage
-	}
-	return nil
+	return string(rewritten), &normalized, true
 }
 
 func rewriteAnthropicUsageInBodyNested(body []byte, usage *ClaudeUsage) []byte {

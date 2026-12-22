@@ -1051,7 +1051,214 @@ export const accountsAPI = {
   saveOllamaCloudUsageSession,
   deleteOllamaCloudUsageSession,
   setOllamaCloudUsageAutoRefresh,
-  refreshOllamaCloudUsage
+  refreshOllamaCloudUsage,
+  getInjectVersions,
+  createInjectVersion,
+  updateInjectVersion,
+  refreshInjectVersion,
+  createInject,
+  injectAuthUrl,
+  authorizeInject,
+  authorizeInjectSetupToken,
+  getInjectStatus,
+  updateInject,
+  updateInjectEgress,
+  restartInject,
+  deleteInject
 }
 
 export default accountsAPI
+
+// ---------------------------------------------------------------------------
+// Claude Code container injection
+// ---------------------------------------------------------------------------
+
+export interface InjectVersion {
+  id?: string
+  label?: string
+  tag: string
+  cli_version: string
+  image_ref?: string
+  image_digest?: string
+  status?: 'active' | 'deprecated' | 'banned'
+  is_default?: boolean
+  notes?: string
+  image?: string
+}
+
+export interface InjectAccountConfig {
+  image: string
+  version_id?: string
+  cli_version?: string
+  proxy_id?: number
+  socks_url?: string
+  max_sessions?: number
+  max_concurrent?: number
+  max_rpm?: number
+  max_tpm?: number
+  session_ttl?: number
+  cooldown_seconds?: number
+  max_retries?: number
+}
+
+export interface CreateInjectAccountRequest {
+  name: string
+  notes?: string | null
+  auth_kind?: 'oauth' | 'setup-token'
+  inject: InjectAccountConfig
+  concurrency?: number
+  priority?: number
+  rate_multiplier?: number
+  load_factor?: number | null
+  group_ids?: number[]
+  expires_at?: number | null
+  auto_pause_on_expired?: boolean
+}
+
+export interface InjectDeployment {
+  id: string
+  state: string
+  image: string
+  cli_version: string
+  project: string
+  base_url: string
+  management_url: string
+  app_container: string
+  egress_container: string
+  auth_kind: string
+  auth_email?: string
+  proxy_id?: number
+  proxy_name?: string
+  proxy_protocol?: string
+  proxy_host?: string
+  proxy_port?: number
+  proxy_exit_ip?: string
+  proxy_country?: string
+  proxy_country_code?: string
+  version_id?: string
+  version_label?: string
+  last_error?: string
+}
+
+export interface InjectAuthResult {
+  auth_url: string
+  session_id: string
+  expires_in?: number
+}
+
+export async function createInjectVersion(payload: {
+  image: string
+  label?: string
+  cli_version?: string
+  notes?: string
+}): Promise<InjectVersion> {
+  const { data } = await apiClient.post<InjectVersion>('/admin/accounts/inject/versions', payload)
+  return data
+}
+
+export async function refreshInjectVersion(id: string): Promise<InjectVersion> {
+  const { data } = await apiClient.post<InjectVersion>(`/admin/accounts/inject/versions/${id}/refresh`)
+  return data
+}
+
+export async function updateInjectVersion(id: string, payload: {
+  status?: 'active' | 'deprecated' | 'banned'
+  label?: string
+  notes?: string
+  is_default?: boolean
+}): Promise<InjectVersion> {
+  const { data } = await apiClient.patch<InjectVersion>(`/admin/accounts/inject/versions/${id}`, payload)
+  return data
+}
+
+export async function getInjectVersions(): Promise<{ versions: InjectVersion[] }> {
+  const { data } = await apiClient.get<{ versions: InjectVersion[] }>('/admin/accounts/inject/versions')
+  return data
+}
+
+export async function createInject(accountData: CreateInjectAccountRequest): Promise<{
+  account: Account
+  deployment: InjectDeployment
+}> {
+  const { data } = await apiClient.post<{ account: Account; deployment: InjectDeployment }>(
+    '/admin/accounts/inject',
+    accountData,
+    { timeout: 180000 }
+  )
+  return data
+}
+
+export async function injectAuthUrl(id: number, method: 'manual' = 'manual'): Promise<InjectAuthResult> {
+  const { data } = await apiClient.post<InjectAuthResult>(`/admin/accounts/${id}/inject/auth-url`, { method }, { timeout: 120000 })
+  return data
+}
+
+export async function authorizeInject(id: number, code: string, sessionId = ''): Promise<{
+  account: Account
+  deployment: InjectDeployment
+  auth: Record<string, unknown>
+}> {
+  const { data } = await apiClient.post<{
+    account: Account
+    deployment: InjectDeployment
+    auth: Record<string, unknown>
+  }>(`/admin/accounts/${id}/inject/authorize`, { code, session_id: sessionId }, { timeout: 240000 })
+  return data
+}
+
+export async function authorizeInjectSetupToken(id: number, token: string, email = ''): Promise<{
+  account: Account
+  deployment: InjectDeployment
+  auth: Record<string, unknown>
+}> {
+  const { data } = await apiClient.post<{
+    account: Account
+    deployment: InjectDeployment
+    auth: Record<string, unknown>
+  }>(`/admin/accounts/${id}/inject/authorize`, { token, email }, { timeout: 240000 })
+  return data
+}
+
+export async function getInjectStatus(id: number): Promise<{
+  deployment: InjectDeployment
+  app: string
+  egress: string
+  ready: boolean
+  native_ready: boolean
+  auth_configured?: boolean
+  auth_email?: string
+  auth_expires_at?: number
+}> {
+  const { data } = await apiClient.get(`/admin/accounts/${id}/inject/status`)
+  return data
+}
+
+export async function updateInject(id: number, payload: {
+  image?: string
+  version_id?: string
+  cli_version?: string
+  concurrency?: number
+}): Promise<Account> {
+  const { data } = await apiClient.patch<Account>(`/admin/accounts/${id}/inject`, payload)
+  return data
+}
+
+export async function updateInjectEgress(id: number, proxyId: number): Promise<Account> {
+  const { data } = await apiClient.put<Account>(`/admin/accounts/${id}/inject/egress`, {
+    proxy_id: proxyId
+  })
+  return data
+}
+
+export async function restartInject(id: number): Promise<{ restarted: boolean }> {
+  const { data } = await apiClient.post<{ restarted: boolean }>(`/admin/accounts/${id}/inject/restart`)
+  return data
+}
+
+export async function deleteInject(id: number, keepVolumes = false): Promise<{ deleted: boolean }> {
+  const { data } = await apiClient.delete<{ deleted: boolean }>(
+    `/admin/accounts/${id}/inject`,
+    { params: { keep_volumes: keepVolumes ? 'true' : 'false' } }
+  )
+  return data
+}

@@ -88,6 +88,7 @@ const DataTableStub = {
         <slot name="cell-tokens" :row="row" />
         <slot name="cell-cost" :row="row" />
         <slot name="cell-request_id" :row="row" />
+        <slot name="cell-client_usage" :row="row" />
       </div>
     </div>
   `,
@@ -418,6 +419,55 @@ describe('admin UsageTable tooltip', () => {
     expect(text).toContain('Per-image price')
     expect(text).toContain('not recorded')
     expect(text).not.toContain('(2K)')
+  })
+})
+
+describe('admin UsageTable client usage column', () => {
+  it('renders normalized client usage and falls back to - when absent', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          {
+            ...baseImageRow,
+            request_id: 'req-normalized',
+            billing_mode: 'token',
+            image_count: 0,
+            input_tokens: 1000,
+            cache_creation_tokens: 1000,
+            client_usage: {
+              input_tokens: 1,
+              output_tokens: 50,
+              cache_creation_tokens: 330,
+              cache_read_tokens: 769,
+              cache_creation_5m_tokens: 0,
+              cache_creation_1h_tokens: 330,
+            },
+          },
+          { ...baseImageRow, request_id: 'req-raw', client_usage: null },
+          { ...baseImageRow, request_id: 'req-error', kind: 'error' },
+        ],
+        loading: false,
+        columns: [],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStub,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const cells = wrapper.findAll('[data-testid="client-usage-cell"]')
+    expect(cells).toHaveLength(1)
+    const text = cells[0].text()
+    expect(text).toContain('1')
+    expect(text).toContain('50')
+    expect(text).toContain('769')
+    expect(text).toContain('330')
+    expect(text).toContain('1h')
+    expect(wrapper.findAll('[data-testid="client-usage-empty"]')).toHaveLength(2)
   })
 })
 

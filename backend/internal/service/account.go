@@ -245,6 +245,17 @@ func (a *Account) IsOAuth() bool {
 	return a.Type == AccountTypeOAuth || a.Type == AccountTypeSetupToken
 }
 
+// IsClaudeInject reports whether this account is backed by a claude-inject
+// container. Such accounts use an API-key transport, but their credential
+// lifecycle is owned by the container; Go must never refresh them.
+func (a *Account) IsClaudeInject() bool {
+	if a == nil || a.Extra == nil {
+		return false
+	}
+	_, ok := a.Extra["inject"]
+	return ok
+}
+
 // IsGatewayDebugEnabled reports whether upstream traffic capture is enabled for this account.
 func (a *Account) IsGatewayDebugEnabled() bool {
 	return a != nil && a.getExtraBool("gateway_debug_enabled")
@@ -2221,8 +2232,9 @@ func (a *Account) IsAnthropicAPIKeyPassthroughEnabled() bool {
 
 // IsAnthropicUsageNormalizeEnabled 返回 Anthropic API Key 透传账号是否启用"用量规整"。
 // 字段：accounts.extra.anthropic_usage_normalize。
-// 启用后，同时改写回给客户端的响应体和记录/计费用的 usage：
-// input 一律=1、cache_read 保持上游原值、cache_write=round(ctx*ratio)、output 不变。
+// 启用后，只改写回给客户端的响应体；本平台记录/计费用的 usage 保持上游原值：
+// ctx = input + cache_read + cache_write（上游原值）。规整后：
+// input 一律=1、cache_write=round(ctx*ratio)、cache_read=ctx-1-cache_write（守恒，总上下文不变）、output 不变。
 // 字段缺失或类型不正确时，按 false（关闭）处理；仅在透传场景下有意义。
 func (a *Account) IsAnthropicUsageNormalizeEnabled() bool {
 	if a == nil || a.Platform != PlatformAnthropic || a.Type != AccountTypeAPIKey || a.Extra == nil {

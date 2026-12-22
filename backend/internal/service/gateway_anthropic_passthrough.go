@@ -72,8 +72,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		proxyURL = account.Proxy.URL()
 	}
 
-	logger.LegacyPrintf("service.gateway", "[Anthropic 自动透传] 命中 API Key 透传分支: account=%d name=%s model=%s stream=%v",
-		account.ID, account.Name, input.RequestModel, input.RequestStream)
+	logger.LegacyPrintf("service.gateway", "[Anthropic Passthrough] account=%d stream=%t", account.ID, input.RequestStream)
 
 	if c != nil {
 		c.Set("anthropic_passthrough", true)
@@ -117,9 +116,9 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 			if !errors.Is(err, context.Canceled) {
 				scheduleOllamaCloudUsageActivity(s.deferredService, account)
 			}
-			safeErr := sanitizeUpstreamErrorMessage(err.Error())
+			safeErr := gatewayTransportMessage(account, err)
 			setOpsUpstreamError(c, 0, safeErr, "")
-			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 				Platform:           account.Platform,
 				AccountID:          account.ID,
 				AccountName:        account.Name,
@@ -137,6 +136,10 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 				},
 			})
 			return nil, fmt.Errorf("upstream request failed: %s", safeErr)
+		}
+
+		if fail := checkInjectRuntimeResponse(c, account, resp); fail != nil {
+			return nil, fail
 		}
 
 		// 透传分支禁止 400 请求体降级重试（该重试会改写请求体）
@@ -158,7 +161,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 
 				respBody, _ := s.readUpstreamErrorBody(resp)
 				_ = resp.Body.Close()
-				appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+				appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 					Platform:           account.Platform,
 					AccountID:          account.ID,
 					AccountName:        account.Name,
@@ -198,11 +201,10 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 			_ = resp.Body.Close()
 			resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-			logger.LegacyPrintf("service.gateway", "[Anthropic Passthrough] Upstream error (retry exhausted, failover): Account=%d(%s) Status=%d RequestID=%s Body=%s",
-				account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(respBody), 1000))
+			logger.LegacyPrintf("service.gateway", "[Anthropic Passthrough] retry exhausted: account=%d status=%d", account.ID, resp.StatusCode)
 
 			s.handleRetryExhaustedSideEffects(ctx, resp, account)
-			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 				Platform:           account.Platform,
 				AccountID:          account.ID,
 				AccountName:        account.Name,
@@ -232,11 +234,10 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		_ = resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
 
-		logger.LegacyPrintf("service.gateway", "[Anthropic Passthrough] Upstream error (failover): Account=%d(%s) Status=%d RequestID=%s Body=%s",
-			account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(respBody), 1000))
+		logger.LegacyPrintf("service.gateway", "[Anthropic Passthrough] failover: account=%d status=%d", account.ID, resp.StatusCode)
 
 		s.handleFailoverSideEffects(ctx, resp, account, input.RequestModel)
-		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+		appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 			Platform:           account.Platform,
 			AccountID:          account.ID,
 			AccountName:        account.Name,
@@ -315,7 +316,7 @@ func (s *GatewayService) buildUpstreamRequestAnthropicAPIKeyPassthrough(
 	targetURL := claudeAPIURL
 	baseURL := account.GetBaseURL()
 	if baseURL != "" {
-		validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+		validatedURL, err := s.validateUpstreamBaseURLForAccount(baseURL, account)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -427,6 +428,8 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	sseDeleteFields := getGatewayResponseSSEDeleteFields(ctx, s.settingService)
 	sseReplaceRules := getGatewayResponseSSEReplaceRules(ctx, s.settingService)
 	rewriteMessageID := shouldRewriteAnthropicMessageIDForAccount(ctx, s.settingService, account)
+	normalizeUsage := account.IsAnthropicUsageNormalizeEnabled()
+	normalizeRatio := account.GetAnthropicUsageNormalizeRatio()
 
 	scanner := bufio.NewScanner(resp.Body)
 	maxLineSize := defaultMaxLineSize
@@ -455,13 +458,10 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	go func(scanBuf *sseScannerBuf64K) {
 		defer putSSEScannerBuf64K(scanBuf)
 		defer close(events)
-		for scanner.Scan() {
-			atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-			if !sendEvent(scanEvent{line: scanner.Text()}) {
-				return
-			}
-		}
-		if err := scanner.Err(); err != nil {
+		err := scanAnthropicLines(scanner, account, maxLineSize, &lastReadAt, func(line string) bool {
+			return sendEvent(scanEvent{line: line})
+		})
+		if err != nil {
 			_ = sendEvent(scanEvent{err: err})
 		}
 	}(scanBuf)
@@ -529,6 +529,9 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
 			}
 			if ev.err != nil {
+				if fail, ok := ev.err.(*UpstreamFailoverError); ok && fail.IsInjectRuntimeFailure() {
+					return finishInjectStreamFailure(c, account, fail, &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected})
+				}
 				if sawTerminalEvent {
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
 				}
@@ -558,9 +561,12 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 					firstTokenMs = &ms
 				}
 				parseSSEUsagePassthrough(data, usage)
-				if account.IsAnthropicUsageNormalizeEnabled() {
-					if rewritten, ok := rewriteAnthropicUsageInSSEDataNormalized(data, account.GetAnthropicUsageNormalizeRatio()); ok {
+				if normalizeUsage {
+					// 基于跨事件累计的上游 usage 规整，保证 message_start / message_delta
+					// 返回给客户端的值一致，并保留 5m/1h 明细。
+					if rewritten, clientUsage, ok := rewriteAnthropicUsageInSSEDataNormalized(data, usage, normalizeRatio); ok {
 						clientData = rewritten
+						usage.ClientUsage = clientUsage
 					}
 				}
 				if rewriteMessageID {
@@ -839,21 +845,17 @@ func invalidNonStreamingJSONFailoverError(
 	const statusCode = http.StatusBadGateway
 
 	accountID := int64(0)
-	accountName := ""
 	retryableOnSameAccount := false
 	if account != nil {
 		accountID = account.ID
-		accountName = account.Name
 		retryableOnSameAccount = account.IsPoolMode() && account.IsPoolModeRetryableStatus(statusCode)
 	}
 
 	logger.LegacyPrintf(
 		"service.gateway",
-		"Account %d(%s): upstream returned non-JSON 2xx response, attempting failover: status=%d request_id=%s error=%v",
+		"Account %d: upstream returned non-JSON 2xx response, attempting failover: status=%d error=%T",
 		accountID,
-		accountName,
 		resp.StatusCode,
-		resp.Header.Get("x-request-id"),
 		parseErr,
 	)
 
@@ -901,20 +903,29 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 	}
 
 	usage := parseClaudeUsageFromResponseBody(body)
+	// 用量规整只改写下游响应体；本平台计费用的 usage 保持上游原值。
+	clientUsage := usage
 	if account.IsAnthropicUsageNormalizeEnabled() {
-		normalizeAnthropicPassthroughUsage(usage, account.GetAnthropicUsageNormalizeRatio())
-		body = rewriteAnthropicUsageInBody(body, usage)
+		normalized := *usage
+		normalizeAnthropicPassthroughUsage(&normalized, account.GetAnthropicUsageNormalizeRatio())
+		clientUsage = &normalized
+		body = rewriteAnthropicUsageInBody(body, clientUsage)
 	}
 	if overrideTarget, ok := s.resolveCacheTTLUsageOverrideTarget(ctx, account); ok {
-		if applyCacheTTLOverride(usage, overrideTarget) {
-			body = rewriteAnthropicUsageInBody(body, usage)
+		billingOverridden := applyCacheTTLOverride(usage, overrideTarget)
+		clientOverridden := clientUsage != usage && applyCacheTTLOverride(clientUsage, overrideTarget)
+		if billingOverridden || clientOverridden {
+			body = rewriteAnthropicUsageInBody(body, clientUsage)
 		}
 	}
-	if IsForceCacheBilling(ctx) && usage.InputTokens > 0 {
-		body, err = classifyAnthropicResponseInputAsCacheRead(body, usage)
+	if IsForceCacheBilling(ctx) && clientUsage.InputTokens > 0 {
+		body, err = classifyAnthropicResponseInputAsCacheRead(body, clientUsage)
 		if err != nil {
 			return nil, err
 		}
+	}
+	if clientUsage != usage {
+		usage.ClientUsage = clientUsage
 	}
 
 	writeAnthropicPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)

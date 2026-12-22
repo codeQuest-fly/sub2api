@@ -60,7 +60,7 @@ func TestNormalizeAnthropicPassthroughUsage(t *testing.T) {
 		require.NotPanics(t, func() { normalizeAnthropicPassthroughUsage(nil) })
 	})
 
-	t.Run("典型值：input=1、cache_read 不变、cache_write=round(ctx*0.3)、output 不变", func(t *testing.T) {
+	t.Run("典型值：input=1、cache_write=round(ctx*0.3)、cache_read=ctx-1-cache_write、总上下文守恒、output 不变", func(t *testing.T) {
 		u := &ClaudeUsage{
 			InputTokens:              1000,
 			CacheReadInputTokens:     59993,
@@ -68,12 +68,14 @@ func TestNormalizeAnthropicPassthroughUsage(t *testing.T) {
 			OutputTokens:             500,
 		}
 		// ctx = 1000 + 59993 + 14999 = 75992；round(75992*0.3)=round(22797.6)=22798
+		// cache_read = 75992 - 1 - 22798 = 53193
 		normalizeAnthropicPassthroughUsage(u)
 
 		require.Equal(t, 1, u.InputTokens)
-		require.Equal(t, 59993, u.CacheReadInputTokens) // 保持原值
+		require.Equal(t, 53193, u.CacheReadInputTokens)
 		require.Equal(t, 22798, u.CacheCreationInputTokens)
-		require.Equal(t, 500, u.OutputTokens) // 不变
+		require.Equal(t, 75992, u.InputTokens+u.CacheReadInputTokens+u.CacheCreationInputTokens) // 总上下文守恒
+		require.Equal(t, 500, u.OutputTokens)                                                    // 不变
 		// 无原始 5m/1h 明细 → 全部归 5m
 		require.Equal(t, 22798, u.CacheCreation5mTokens)
 		require.Equal(t, 0, u.CacheCreation1hTokens)
@@ -88,12 +90,12 @@ func TestNormalizeAnthropicPassthroughUsage(t *testing.T) {
 			CacheCreation1hTokens:    100,
 			OutputTokens:             50,
 		}
-		// ctx = 600；newCacheWrite = round(180) = 180
+		// ctx = 600；newCacheWrite = round(180) = 180；cache_read = 600-1-180 = 419
 		// 5m:1h = 200:100 → new5m = round(180*200/300)=120, new1h = 180-120 = 60
 		normalizeAnthropicPassthroughUsage(u)
 
 		require.Equal(t, 1, u.InputTokens)
-		require.Equal(t, 200, u.CacheReadInputTokens)
+		require.Equal(t, 419, u.CacheReadInputTokens)
 		require.Equal(t, 180, u.CacheCreationInputTokens)
 		require.Equal(t, 50, u.OutputTokens)
 		require.Equal(t, 120, u.CacheCreation5mTokens)
@@ -105,10 +107,11 @@ func TestNormalizeAnthropicPassthroughUsage(t *testing.T) {
 		u := &ClaudeUsage{
 			InputTokens:              0,
 			CacheReadInputTokens:     0,
-			CacheCreationInputTokens: 15, // ctx=15, 15*0.3=4.5 → round=5
+			CacheCreationInputTokens: 15, // ctx=15, 15*0.3=4.5 → round=5, cache_read=15-1-5=9
 		}
 		normalizeAnthropicPassthroughUsage(u)
 		require.Equal(t, 5, u.CacheCreationInputTokens)
+		require.Equal(t, 9, u.CacheReadInputTokens)
 	})
 
 	t.Run("全 0：cache_write 与明细均为 0，input 仍置 1", func(t *testing.T) {

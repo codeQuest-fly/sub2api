@@ -24,8 +24,9 @@ export const hasImageOutputCost = (row: ImageOutputCostRow | null | undefined): 
 
 // --- Image input token / cost helpers ---
 
-type ImageInputTokenRow = Pick<UsageLog, 'input_tokens' | 'image_input_tokens'>
-type ImageInputCostRow = Pick<UsageLog, 'image_input_cost'>
+// image_input_* 在部分列表接口（如管理端请求明细）中缺省，按 0 处理。
+type ImageInputTokenRow = Pick<UsageLog, 'input_tokens'> & Partial<Pick<UsageLog, 'image_input_tokens'>>
+type ImageInputCostRow = Partial<Pick<UsageLog, 'image_input_cost'>>
 
 /** Whether the row contains any image-input tokens (e.g. gpt-image-2 image edits). */
 export const hasImageInputTokens = (row: ImageInputTokenRow | null | undefined): boolean =>

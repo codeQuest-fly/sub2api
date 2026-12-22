@@ -568,6 +568,8 @@ type AdminUsageLog struct {
 	UpstreamResponseModel *string `json:"upstream_response_model,omitempty"`
 	// UpstreamModelMismatch is nil when the upstream did not declare a model.
 	UpstreamModelMismatch *bool `json:"upstream_model_mismatch,omitempty"`
+	// ClientUsage 是"用量规整"后返回给客户端的 usage；未改写时省略。
+	ClientUsage *service.UsageLogClientUsage `json:"client_usage,omitempty"`
 
 	// ChannelID 渠道 ID
 	ChannelID *int64 `json:"channel_id,omitempty"`

@@ -3224,6 +3224,34 @@ func (h *AccountHandler) requireInject() (*service.ClaudeInjectService, error) {
 	return h.claudeInject, nil
 }
 
+// injectExitIPInUse is a best-effort fence against two active Claude accounts
+// sharing one public egress IP. Rebind/creation still run through the per-stack
+// egress probe; this check fails the admin action before it mutates a stack.
+func (h *AccountHandler) injectExitIPInUse(ctx context.Context, ip string, exceptID int64) bool {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return false
+	}
+	accounts, err := h.adminService.ListAccountsForSchedulerScoreFilter(ctx, "", "", "", "", 0, "")
+	if err != nil {
+		return false
+	}
+	for i := range accounts {
+		account := &accounts[i]
+		if account.ID == exceptID {
+			continue
+		}
+		deployment, err := injectDeployment(account)
+		if err != nil {
+			continue
+		}
+		if strings.TrimSpace(deployment.ProxyExitIP) == ip {
+			return true
+		}
+	}
+	return false
+}
+
 func injectDeployment(account *service.Account) (service.ClaudeInjectDeployment, error) {
 	if account == nil || account.Extra == nil {
 		return service.ClaudeInjectDeployment{}, errors.New("account is not a container injection account")
@@ -3460,6 +3488,10 @@ func (h *AccountHandler) CreateInject(c *gin.Context) {
 		CooldownSeconds:  req.Inject.CooldownSeconds,
 		MaxRetries:       req.Inject.MaxRetries,
 		AuthKind:         req.AuthKind,
+	}
+	if h.injectExitIPInUse(c.Request.Context(), spec.ProxyExitIP, 0) {
+		response.BadRequest(c, "INJECT_EXIT_IP_IN_USE: selected proxy already carries another active Claude account")
+		return
 	}
 	deployment, clientKey, managementToken, err := inject.Create(c.Request.Context(), spec)
 	if err != nil {
@@ -3840,6 +3872,10 @@ func (h *AccountHandler) UpdateInjectEgress(c *gin.Context) {
 			message = test.Message
 		}
 		response.BadRequest(c, message)
+		return
+	}
+	if h.injectExitIPInUse(c.Request.Context(), test.IPAddress, account.ID) {
+		response.BadRequest(c, "INJECT_EXIT_IP_IN_USE: selected proxy already carries another active Claude account")
 		return
 	}
 	updatedDeployment, err := inject.RebindProxy(c.Request.Context(), account, proxy)

@@ -159,6 +159,7 @@ func (r *opsRepository) ListRequestDetails(ctx context.Context, filter *service.
     ul.image_size_source AS image_size_source,
     COALESCE(ul.image_size_breakdown::TEXT, '{}') AS image_size_breakdown,
     ul.cache_ttl_overridden AS cache_ttl_overridden,
+    ul.client_usage::TEXT AS client_usage,
     ul.stream AS stream,
     ul.openai_ws_mode AS openai_ws_mode,
     ul.user_agent AS user_agent,
@@ -242,6 +243,7 @@ func (r *opsRepository) ListRequestDetails(ctx context.Context, filter *service.
     NULL::TEXT AS image_size_source,
     '{}'::TEXT AS image_size_breakdown,
     FALSE AS cache_ttl_overridden,
+    NULL::TEXT AS client_usage,
     o.stream AS stream,
     (COALESCE(o.request_type, 0) = 3) AS openai_ws_mode,
     o.user_agent AS user_agent,
@@ -346,6 +348,7 @@ SELECT
   image_size_source,
   image_size_breakdown,
   cache_ttl_overridden,
+  client_usage,
   stream,
   openai_ws_mode,
   user_agent,
@@ -441,6 +444,7 @@ LIMIT $%d OFFSET $%d
 			imageSizeSource       sql.NullString
 			imageSizeBreakdown    sql.NullString
 			cacheTTLOverridden    bool
+			clientUsage           sql.NullString
 			stream                bool
 			openAIWSMode          bool
 			userAgent             sql.NullString
@@ -504,6 +508,7 @@ LIMIT $%d OFFSET $%d
 			&imageSizeSource,
 			&imageSizeBreakdown,
 			&cacheTTLOverridden,
+			&clientUsage,
 			&stream,
 			&openAIWSMode,
 			&userAgent,
@@ -577,6 +582,7 @@ LIMIT $%d OFFSET $%d
 			ImageOutputSize:       nullStringPtr(imageOutputSize),
 			ImageSizeSource:       nullStringPtr(imageSizeSource),
 			CacheTTLOverridden:    cacheTTLOverridden,
+			ClientUsage:           clientUsageFromNullJSON(clientUsage),
 
 			Stream:       stream,
 			OpenAIWSMode: openAIWSMode,

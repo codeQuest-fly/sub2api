@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
@@ -30,7 +29,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	if account.Type == AccountTypeAPIKey {
 		baseURL := account.GetBaseURL()
 		if baseURL != "" {
-			validatedURL, err := s.validateUpstreamBaseURL(baseURL)
+			validatedURL, err := s.validateUpstreamBaseURLForAccount(baseURL, account)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -41,7 +40,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 		if customURL == "" {
 			return nil, nil, fmt.Errorf("custom_base_url is enabled but not configured for account %d", account.ID)
 		}
-		validatedURL, err := s.validateUpstreamBaseURL(customURL)
+		validatedURL, err := s.validateUpstreamBaseURLForAccount(customURL, account)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -189,15 +188,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// 放在所有 header 逻辑之后，确保配置值对同名头拥有最终决定权。
 	account.ApplyHeaderOverrides(req.Header)
 
-	// === DEBUG: 打印上游转发请求（headers + body 摘要），与 CLIENT_ORIGINAL 对比 ===
-	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD", req.Header, body, map[string]string{
-		"url":                 req.URL.String(),
-		"token_type":          tokenType,
-		"mimic_claude_code":   strconv.FormatBool(mimicClaudeCode),
-		"fingerprint_applied": strconv.FormatBool(fingerprint != nil),
-		"enable_fp":           strconv.FormatBool(enableFP),
-		"enable_mpt":          strconv.FormatBool(enableMPT),
-	})
+	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD", len(req.Header), len(body), reqStream)
 
 	// Always capture a compact fingerprint line for later error diagnostics.
 	// We only print it when needed (or when the explicit debug flag is enabled).
@@ -326,12 +317,7 @@ func (s *GatewayService) buildUpstreamRequestAnthropicVertex(
 		setHeaderRaw(req.Header, "anthropic-beta", finalBeta)
 	}
 
-	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD_VERTEX_ANTHROPIC", req.Header, vertexBody, map[string]string{
-		"url":        req.URL.String(),
-		"token_type": "service_account",
-		"model":      modelID,
-		"stream":     strconv.FormatBool(reqStream),
-	})
+	s.debugLogGatewaySnapshot("UPSTREAM_FORWARD_VERTEX_ANTHROPIC", len(req.Header), len(vertexBody), reqStream)
 
 	return req, nil
 }
@@ -904,6 +890,27 @@ func (s *GatewayService) buildCustomRelayURL(baseURL, path string, account *Acco
 		}
 	}
 	return u
+}
+
+func (s *GatewayService) validateUpstreamBaseURLForAccount(raw string, account *Account) (string, error) {
+	if account == nil || !account.IsClaudeInject() {
+		return s.validateUpstreamBaseURL(raw)
+	}
+	// claude-inject egress is an internal plain-HTTP relay. Keep the
+	// insecure-HTTP exception scoped to the generated inject alias and port.
+	normalized, err := urlvalidator.ValidateURLFormat(raw, true)
+	if err != nil {
+		return "", fmt.Errorf("invalid base_url: %w", err)
+	}
+	parsed, err := url.Parse(normalized)
+	if err != nil || parsed.Scheme != "http" || parsed.Port() != "8890" {
+		return "", fmt.Errorf("invalid injection base_url")
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if !strings.HasPrefix(host, "inject-") || !strings.HasSuffix(host, "-egress") {
+		return "", fmt.Errorf("invalid injection base_url")
+	}
+	return normalized, nil
 }
 
 func (s *GatewayService) validateUpstreamBaseURL(raw string) (string, error) {

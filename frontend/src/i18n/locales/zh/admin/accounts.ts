@@ -790,7 +790,7 @@ export default {
           '仅对 Anthropic API Key 生效。开启后，messages/count_tokens 请求将透传上游并仅替换认证，保留计费/并发/审计及必要安全过滤；关闭即可回滚到现有兼容链路。',
         usageNormalize: '用量规整',
         usageNormalizeDesc:
-          '仅在"自动透传"开启时生效。开启后，input 固定为 1，output 与缓存读取(cache_read)保持上游原值，缓存写入(cache_write)按 (input+cache_read+cache_write)×比例 重算并四舍五入，同时改写客户端响应体。',
+          '仅在"自动透传"开启时生效。开启后，input 固定为 1，缓存写入(cache_write)按 (input+cache_read+cache_write)×比例 重算并四舍五入，缓存读取(cache_read)= 总上下文 − 1 − cache_write（总上下文守恒），output 保持上游原值。仅改写返回给客户端的响应体，本平台计费仍按上游原值。',
         usageNormalizeRatio: '规整比例',
         usageNormalizeRatioDesc: 'cache_write 的重算比例，范围 0.01～1，默认 0.3（即 30%）。',
         apiKeyAuthScheme: '上游认证方式',

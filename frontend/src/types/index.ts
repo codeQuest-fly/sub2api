@@ -1700,6 +1700,16 @@ export interface UsageLog {
   subscription?: UserSubscription
 }
 
+// 用量规整后返回给客户端的 usage 快照（仅展示，不参与计费）
+export interface UsageLogClientUsage {
+  input_tokens: number
+  output_tokens: number
+  cache_creation_tokens: number
+  cache_read_tokens: number
+  cache_creation_5m_tokens: number
+  cache_creation_1h_tokens: number
+}
+
 export interface UsageLogAccountSummary {
   id: number
   name: string
@@ -1710,6 +1720,7 @@ export interface AdminUsageLog extends UsageLog {
   upstream_response_model?: string | null
   upstream_model_mismatch?: boolean | null
   model_mapping_chain?: string | null
+  client_usage?: UsageLogClientUsage | null
 
   // 账号计费倍率（仅管理员可见）
   account_rate_multiplier?: number | null
@@ -1734,6 +1745,8 @@ export interface UsageRequestLog {
   reasoning_effort?: string | null
   requested_model?: string | null
   upstream_model?: string | null
+  upstream_response_model?: string | null
+  upstream_model_mismatch?: boolean | null
   model_mapping_chain?: string | null
   inbound_endpoint?: string | null
   upstream_endpoint?: string | null
@@ -1750,6 +1763,8 @@ export interface UsageRequestLog {
   cache_creation_1h_tokens: number
   image_output_tokens: number
   image_output_cost: number
+  image_input_tokens?: number
+  image_input_cost?: number
   input_cost: number
   output_cost: number
   cache_creation_cost: number
@@ -1766,6 +1781,7 @@ export interface UsageRequestLog {
   image_size_source?: ImageSizeSource | null
   image_size_breakdown?: ImageSizeBreakdown | null
   cache_ttl_overridden: boolean
+  client_usage?: UsageLogClientUsage | null
   status_code?: number | null
   upstream_status_code?: number | null
   error_id?: number | null

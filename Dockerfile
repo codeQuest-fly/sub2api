@@ -117,6 +117,8 @@ RUN apk add --no-cache \
     ca-certificates \
     tzdata \
     su-exec \
+    docker-cli \
+    docker-cli-compose \
     libpq \
     zstd-libs \
     lz4-libs \

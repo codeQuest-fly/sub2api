@@ -330,6 +330,8 @@ export default {
     latency: '延迟',
     latencyFirstToken: '首字',
     latencyDuration: '总耗时',
+    clientUsage: '规整 Token',
+    clientUsageHint: '用量规整后返回给客户端的 usage；本平台计费仍按上游原值',
     time: '时间',
     ws: 'WS',
     stream: '流式',

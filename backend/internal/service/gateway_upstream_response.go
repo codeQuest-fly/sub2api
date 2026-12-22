@@ -236,6 +236,21 @@ func (s *GatewayService) shouldFailoverOn400(respBody []byte) bool {
 	return false
 }
 
+func gatewayTransportMessage(account *Account, err error) string {
+	if account.IsClaudeInject() {
+		return sanitizeStreamError(err)
+	}
+	return sanitizeUpstreamErrorMessage(err.Error())
+}
+
+// Never include proxy URLs or free-form upstream content in Inject diagnostics.
+func gatewayErrorDiagnostics(account *Account, message, detail string) (string, string) {
+	if account.IsClaudeInject() {
+		return "Upstream request failed", ""
+	}
+	return message, detail
+}
+
 // sanitizeStreamError 返回不含网络地址的客户端可见错误描述。
 // 默认 (*net.OpError).Error() 会拼接 Source/Addr 字段，泄露内部 IP/端口与上游
 // 服务器地址（例如 "read tcp 10.0.0.1:54321->52.1.2.3:443: read: connection
@@ -362,13 +377,12 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 	if readErr != nil {
 		// 读取失败时 body 可能被截断，错误分类会基于不完整数据；记录日志以便排查，
 		// 避免静默吞掉导致误判。
-		logger.LegacyPrintf("service.gateway", "[Forward] Failed to fully read upstream error body: Account=%d(%s) Status=%d err=%v",
-			account.ID, account.Name, resp.StatusCode, readErr)
+		logger.LegacyPrintf("service.gateway", "[Forward] Failed to fully read upstream error body: account=%d status=%d err=%T",
+			account.ID, resp.StatusCode, readErr)
 	}
 
 	// 调试日志：打印上游错误响应
-	logger.LegacyPrintf("service.gateway", "[Forward] Upstream error (non-retryable): Account=%d(%s) Status=%d RequestID=%s Body=%s",
-		account.ID, account.Name, resp.StatusCode, resp.Header.Get("x-request-id"), truncateString(string(body), 1000))
+	logger.LegacyPrintf("service.gateway", "[Forward] non-retryable error: account=%d status=%d", account.ID, resp.StatusCode)
 
 	upstreamMsg := strings.TrimSpace(extractUpstreamErrorMessage(body))
 	upstreamMsg = sanitizeUpstreamErrorMessage(upstreamMsg)
@@ -396,8 +410,7 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 		}
 		upstreamDetail = truncateString(string(body), maxBytes)
 	}
-	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
-	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+	appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 		Platform:           account.Platform,
 		AccountID:          account.ID,
 		UpstreamStatusCode: resp.StatusCode,
@@ -406,6 +419,8 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 		Message:            upstreamMsg,
 		Detail:             upstreamDetail,
 	})
+	upstreamMsg, upstreamDetail = gatewayErrorDiagnostics(account, upstreamMsg, upstreamDetail)
+	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 
 	// 处理上游错误，标记账号状态
 	shouldDisable := false
@@ -423,7 +438,7 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 	MarkResponseCommitted(c)
 
 	// 记录上游错误响应体摘要便于排障（可选：由配置控制；不回显到客户端）
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if !account.IsClaudeInject() && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 		logger.LegacyPrintf("service.gateway",
 			"Upstream error %d (account=%d platform=%s type=%s): %s",
 			resp.StatusCode,
@@ -576,8 +591,7 @@ func (s *GatewayService) handleRetryExhaustedError(ctx context.Context, resp *ht
 		}
 		upstreamDetail = truncateString(string(respBody), maxBytes)
 	}
-	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
-	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+	appendGatewayUpstreamError(c, account, OpsUpstreamErrorEvent{
 		Platform:           account.Platform,
 		AccountID:          account.ID,
 		UpstreamStatusCode: resp.StatusCode,
@@ -586,8 +600,10 @@ func (s *GatewayService) handleRetryExhaustedError(ctx context.Context, resp *ht
 		Message:            upstreamMsg,
 		Detail:             upstreamDetail,
 	})
+	upstreamMsg, upstreamDetail = gatewayErrorDiagnostics(account, upstreamMsg, upstreamDetail)
+	setOpsUpstreamError(c, resp.StatusCode, upstreamMsg, upstreamDetail)
 
-	if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+	if !account.IsClaudeInject() && s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
 		logger.LegacyPrintf("service.gateway",
 			"Upstream error %d retries_exhausted (account=%d platform=%s type=%s): %s",
 			resp.StatusCode,
@@ -748,13 +764,10 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	go func(scanBuf *sseScannerBuf64K) {
 		defer putSSEScannerBuf64K(scanBuf)
 		defer close(events)
-		for scanner.Scan() {
-			atomic.StoreInt64(&lastReadAt, time.Now().UnixNano())
-			if !sendEvent(scanEvent{line: scanner.Text()}) {
-				return
-			}
-		}
-		if err := scanner.Err(); err != nil {
+		err := scanAnthropicLines(scanner, account, maxLineSize, &lastReadAt, func(line string) bool {
+			return sendEvent(scanEvent{line: line})
+		})
+		if err != nil {
 			_ = sendEvent(scanEvent{err: err})
 		}
 	}(scanBuf)
@@ -1012,6 +1025,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
 			}
 			if ev.err != nil {
+				if fail, ok := ev.err.(*UpstreamFailoverError); ok && fail.IsInjectRuntimeFailure() {
+					return finishInjectStreamFailure(c, account, fail, &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected})
+				}
 				if sawTerminalEvent {
 					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, nil
 				}
@@ -1033,11 +1049,10 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 				// 若尚未向客户端写过任何字节，包成 UpstreamFailoverError 让 handler 层走 failover/重试。
 				// 已经开始写流时 SSE 协议无 resume，只能透传错误事件给客户端。
 				// 注意:面向客户端的 disconnectMsg 必须用 sanitizeStreamError 剥离地址,
-				// 默认 *net.OpError 的 Error() 会泄露内部 IP/端口和上游地址。完整 ev.err
-				// 仅在下方 LegacyPrintf 内部日志中保留供运维诊断。
+				// 默认 *net.OpError 的 Error() 会泄露内部 IP/端口和上游地址。
 				disconnectMsg := "upstream stream disconnected: " + sanitizeStreamError(ev.err)
 				if !c.Writer.Written() {
-					logger.LegacyPrintf("service.gateway", "Upstream stream read error before any client output (account=%d), failing over: %v", account.ID, ev.err)
+					logger.LegacyPrintf("service.gateway", "Upstream stream read error before any client output (account=%d), failing over: %s", account.ID, disconnectMsg)
 					body, _ := json.Marshal(map[string]any{
 						"type": "error",
 						"error": map[string]string{
