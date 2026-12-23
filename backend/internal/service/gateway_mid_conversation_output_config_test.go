@@ -472,13 +472,12 @@ func TestBuildUpstreamRequest_ClaudeInjectMessageOutputConfig(t *testing.T) {
 		Schedulable: true,
 	}
 	for _, tc := range []struct {
-		name     string
-		beta     string
-		wantKeep bool
+		name string
+		beta string
 	}{
-		{"no_beta", "", false},
-		{"mid_conversation_beta", "claude-code-20250219," + claude.BetaMidConversationOutputConfig, true},
-		{"per_turn_beta", "claude-code-20250219," + claude.BetaPerTurnControl, true},
+		{"no_beta", ""},
+		{"mid_conversation_beta", "claude-code-20250219," + claude.BetaMidConversationOutputConfig},
+		{"per_turn_beta", "claude-code-20250219," + claude.BetaPerTurnControl},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -491,15 +490,14 @@ func TestBuildUpstreamRequest_ClaudeInjectMessageOutputConfig(t *testing.T) {
 				"synthetic-inject-client-key", "apikey", "claude-opus-5", false, false)
 			require.NoError(t, err)
 			out := readMidConversationBodyForTest(t, req)
-			require.Equal(t, tc.wantKeep, gjson.GetBytes(out, "messages.1.output_config").Exists())
-			if tc.wantKeep {
-				require.Equal(t, "low", gjson.GetBytes(out, "messages.1.output_config.effort").String())
-				require.Len(t, gjson.GetBytes(out, "messages").Array(), 3)
-			} else {
-				require.Len(t, gjson.GetBytes(out, "messages").Array(), 2)
-			}
+			// claude-inject containers own the final OAuth request; message-level
+			// output_config must not be forwarded to an older native CLI.
+			require.False(t, gjson.GetBytes(out, "messages.1.output_config").Exists())
+			require.Len(t, gjson.GetBytes(out, "messages").Array(), 2)
+			require.Equal(t, "Hello", gjson.GetBytes(out, "messages.0.content").String())
+			require.Equal(t, "Next", gjson.GetBytes(out, "messages.1.content").String())
 			require.Equal(t, "high", gjson.GetBytes(out, "output_config.effort").String())
-			if tc.wantKeep {
+			if tc.beta != "" {
 				require.True(t, anthropicBetaTokensContains(getHeaderRaw(req.Header, "anthropic-beta"), strings.TrimPrefix(tc.beta, "claude-code-20250219,")))
 			}
 		})

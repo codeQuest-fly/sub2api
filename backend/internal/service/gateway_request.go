@@ -1019,6 +1019,22 @@ func anthropicMessageContentHasBody(content gjson.Result) bool {
 	}
 }
 
+// stripClaudeInjectMessageOutputConfig removes message-level output_config
+// before forwarding to a claude-inject container. The container owns the native
+// OAuth request and its beta headers; older native CLIs may not recognize newer
+// models' per-turn effort capability, so keeping the field here causes the
+// container to emit message-level output_config without the matching beta.
+// Top-level output_config.effort is preserved.
+func stripClaudeInjectMessageOutputConfig(account *Account, body []byte) []byte {
+	if account == nil || !account.IsClaudeInject() {
+		return body
+	}
+	if sanitized, changed := stripAnthropicMessageOutputConfigUnlessBeta(body, ""); changed {
+		return sanitized
+	}
+	return body
+}
+
 // anthropicBetaTokensContains 检测逗号分隔的 anthropic-beta header 是否含指定 token。
 // 宋体空格宽容；区分大小写（Anthropic beta token 始终是小写）。
 func anthropicBetaTokensContains(header, token string) bool {

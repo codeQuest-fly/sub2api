@@ -525,6 +525,29 @@ sub2api image:
   (`sha256:05e6ca6a55f18a6ff43fa583a13e13fe251effa6869a69f69c4382208c8fdd44`).
 - No catalog change: r13.2 remains the default claude-inject version.
 
+## 9.3 2026-12-23 claude-inject message-level output_config hotfix
+
+```text
+sub2api image:
+  weishaw/sub2api:inject-20261223-r13.2-inject-fix
+  digest sha256:39666b42764c7123e1d07f8ed2bfbfd69d4df3387f4404f364e40fcf0a4e948b
+```
+
+- Older claude-inject containers (native CLI 2.1.300) do not recognize newer
+  models such as `claude-opus-5-6` for per-turn effort, so forwarding
+  message-level `output_config` lets the container emit the field without the
+  matching beta and Anthropic returns `messages.N.output_config: Extra inputs
+  are not permitted`.
+- For `IsClaudeInject()` accounts, sub2api now strips message-level
+  `output_config` before forwarding to the container (empty system control
+  messages are removed entirely; top-level `output_config.effort` is kept).
+  This is a sub2api-side hotfix; the container native runtime remains
+  responsible for its final OAuth request.
+- Previous sub2api image for rollback:
+  `weishaw/sub2api:inject-20261223-r13.2-per-turn`
+  (`sha256:e668a3e9e3ce8085a837ed8f88483ae5440e7613f07c57c6db4f1538300b8fed`).
+- No catalog change: r13.2 remains the default claude-inject version.
+
 ## 10. Hard rules
 
 ```text
