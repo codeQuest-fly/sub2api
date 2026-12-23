@@ -505,6 +505,26 @@ claude-inject catalog entry:
   `sub2api`. Rollback catalog: restore `versions.json` backup. Do not delete
   account volumes, egress containers, or proxy bindings.
 
+## 9.2 2026-12-23 sub2api per-turn output_config fix
+
+```text
+sub2api image:
+  weishaw/sub2api:inject-20261223-r13.2-per-turn
+  digest sha256:e668a3e9e3ce8085a837ed8f88483ae5440e7613f07c57c6db4f1538300b8fed
+```
+
+- Adds `BetaMidConversationOutputConfig` and `BetaPerTurnControl` compatibility
+  to `sanitizeAnthropicBodyForBetaTokens`: message-level `output_config` is
+  preserved when either beta is present in the outgoing `anthropic-beta`, and
+  stripped (with empty system control messages removed) otherwise. This
+  applies to claude-inject accounts through the API-key branch of
+  `buildUpstreamRequest`; inject accounts remain API-key transport with OAuth
+  owned by the container.
+- Previous sub2api image for rollback:
+  `weishaw/sub2api:inject-20261222-r13.2`
+  (`sha256:05e6ca6a55f18a6ff43fa583a13e13fe251effa6869a69f69c4382208c8fdd44`).
+- No catalog change: r13.2 remains the default claude-inject version.
+
 ## 10. Hard rules
 
 ```text
