@@ -169,29 +169,30 @@ Recent versions:
 | r11 | `claude-inject-reconstructed:2.1.300-sub2api-r11-20261026` | `sha256:854241ef1993e72e3dcc1df0be097f78fdb069bd0b73d07f9adb5af94537a863` | profile / accountUuid seed |
 | r12 | `claude-inject-reconstructed:2.1.300-sub2api-r12-20261031` | `sha256:beeff6eafb35709377f115c310a4c6fd8dab26e47a020f9180f764654830581a` | tool JSON relay fallback |
 | r13.1 | `claude-inject-reconstructed:2.1.300-sub2api-r13.1-20261129` | `sha256:bfc5a145dd952b216c037b7e941bb5ab17e9d9f833240900e0fe12c994bc23d2` | 128 MiB bodies; strict relayed tool JSON |
-| r13.2 | `claude-inject-reconstructed:2.1.300-sub2api-r13.2-20261222` | `sha256:cd5412a6750f3b25bcd21873636fc29203249676976e35d3092d6e29aa646ed8` | worker recovery; TPM pre-execution release; runtime error termination; **catalog default for new accounts** |
+| r13.2 | `claude-inject-reconstructed:2.1.300-sub2api-r13.2-20261222` | `sha256:cd5412a6750f3b25bcd21873636fc29203249676976e35d3092d6e29aa646ed8` | worker recovery; TPM pre-execution release; runtime error termination; previous default (rollback) |
+| r13.3 | `claude-inject-reconstructed:2.1.300-sub2api-r13.3-opus56-20261223` | `sha256:35215e62c653f554dd34256a88fb0954356cd80954a68010e90c16579a0b8c53` | native 2.1.300 catalog adds `claude-opus-5-6` native 1M (stops auto-compact); **catalog default** |
 
-Current r12 artifact hashes:
+Current r13.3 artifact hashes:
 
 ```text
-pyz:    04788c0ccdbeb0b218c363151cd9d21b9db66e1353306cc0fc6b5b38170a54fb
-native: 1b9636f0d07b9cf96e514313e691c1b11715f54de38eff4d9f17d6252edc1da1
+pyz:    84b3a26e4ab6d892b69f004d842d082146ca8ecfbde79eb55d5b25e2ee5ecfc2
+native: e685444e50d9673707052916acb9866896b7c522862b7d93daf20a0026676dc6
 ```
 
-r12 catalog entry:
+r13.3 catalog entry:
 
 ```text
-id: v-4e9e28a06ef2054c
-label: 2.1.300-r12
+id: v-6b2b87699e910f0a
+label: 2.1.300-r13.3-opus56
 status: active
-is_default: false
+is_default: true
+image_digest: sha256:35215e62c653f554dd34256a88fb0954356cd80954a68010e90c16579a0b8c53
 ```
 
-r12 catalog backup:
-
-```text
-/opt/sub2api-deploy/data/inject/versions.json.bak-20261031-r12
-```
+r13.2 rollback entry: `v-df605ff1f591b8b0` (active, `is_default=false`).
+Catalog backup created after the update:
+`/opt/sub2api-deploy/backups/versions.json.post-r13.3-20261223-024800`;
+r12 catalog backup: `/opt/sub2api-deploy/data/inject/versions.json.bak-20261031-r12`.
 
 Important: production `INJECT_IMAGES` in
 `/opt/sub2api-deploy/docker-compose.local.yml` only seeds r7. The persisted
@@ -593,6 +594,46 @@ sub2api image:
   `weishaw/sub2api:inject-20261223-r13.2-error-dump`
   (`sha256:d796ae6d631007fbfa2b73b93f2b04735951072ef8a7415698f3c63d3b8e4c79`).
 - No catalog change: r13.2 remains the default claude-inject version.
+
+## 9.6 2026-12-23 claude-inject r13.3 — claude-opus-5-6 native 1M catalog
+
+```text
+claude-inject image:
+  claude-inject-reconstructed:2.1.300-sub2api-r13.3-opus56-20261223
+  digest sha256:35215e62c653f554dd34256a88fb0954356cd80954a68010e90c16579a0b8c53
+pyz:    84b3a26e4ab6d892b69f004d842d082146ca8ecfbde79eb55d5b25e2ee5ecfc2
+native: e685444e50d9673707052916acb9866896b7c522862b7d93daf20a0026676dc6
+
+catalog entry:
+  id v-6b2b87699e910f0a
+  label 2.1.300-r13.3-opus56
+  status active
+  is_default true
+```
+
+- Root cause of the 33–75 s first byte on large `claude-opus-5-6` requests:
+  native CLI 2.1.300 did not contain `claude-opus-5-6` in its baked model
+  catalog, fell back to a 200k context window, and triggered internal
+  auto-compact at ~180k before sending the main request.
+- The patched 2.1.300 carrier adds `claude-opus-5-6` to
+  `/$bunfs/root/chunk-g2bbyzcc.js` (catalog entry with
+  `context.window=1e6` and `context.native_1m=true`, plus `CATALOG_ID_TO_KEY`)
+  and to `/$bunfs/root/chunk-rnns9vyr.js` (`CATALOG_MODEL_IDS`). The binary is
+  otherwise based on the r13.2 runtime.
+- Isolated candidate validation: one `claude-opus-5-6` request with ~464k input
+  tokens returned HTTP 200 in 2.38 s (first byte 2.36 s), with exactly one
+  upstream `/v1/messages` request and no compaction request.
+- Production rollout: catalog default switched to r13.3; accounts 468 and 471
+  upgraded and healthy; account 432 unchanged on r12 (`v-4e9e28a06ef2054c`).
+- Cutover note: two in-flight requests on account 468 were interrupted when its
+  app container was recreated (`stream usage incomplete: missing terminal
+  event`); subsequent requests completed with HTTP 200.
+- Rollback: `PATCH /api/v1/admin/accounts/inject/versions/v-6b2b87699e910f0a`
+  with `{"is_default":false}` and set `v-df605ff1f591b8b0` default; rollback
+  accounts 468/471 to `v-705139e8036cda83` (r13.1, digest
+  `sha256:bfc5a145dd952b216c037b7e941bb5ab17e9d9f833240900e0fe12c994bc23d2`)
+  or `v-df605ff1f591b8b0` (r13.2). Do not delete account volumes, egress
+  containers, or proxy bindings.
 
 ## 10. Hard rules
 
