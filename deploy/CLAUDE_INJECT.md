@@ -569,6 +569,31 @@ sub2api image:
   (`sha256:39666b42764c7123e1d07f8ed2bfbfd69d4df3387f4404f364e40fcf0a4e948b`).
 - No catalog change: r13.2 remains the default claude-inject version.
 
+## 9.5 2026-12-23 claude-inject system message fold
+
+```text
+sub2api image:
+  weishaw/sub2api:inject-20261223-r13.2-system-fold
+  digest sha256:17c2a5fb26672365ef8f52c67ea1c42752895ce5f3b1e09396900118af5e4a06
+```
+
+- For `IsClaudeInject()` accounts, in addition to stripping message-level
+  `output_config`, `sanitizeClaudeInjectRequestBody` now removes content-bearing
+  `role:"system"` messages from `messages` before forwarding to the container:
+  leading system messages are appended to the top-level `system` prompt, and
+  mid-conversation text system messages are appended to the preceding `user`
+  message as text blocks (the documented no-beta fallback). Empty system control
+  messages are dropped; non-text system blocks are left untouched. Applied on
+  `buildUpstreamRequest`, API-key passthrough, and both count_tokens paths.
+- Root cause: Claude Code 2.1.352/2.1.356 inserts mid-conversation
+  `role:"system"` turns (model-switch and slow-command reminders); the inject
+  container native CLI 2.1.300 does not enable mid-conversation-system for
+  `claude-opus-5-6`, so the upstream returns 400 at that message.
+- Previous sub2api image for rollback:
+  `weishaw/sub2api:inject-20261223-r13.2-error-dump`
+  (`sha256:d796ae6d631007fbfa2b73b93f2b04735951072ef8a7415698f3c63d3b8e4c79`).
+- No catalog change: r13.2 remains the default claude-inject version.
+
 ## 10. Hard rules
 
 ```text

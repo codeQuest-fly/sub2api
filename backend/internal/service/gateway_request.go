@@ -1019,20 +1019,234 @@ func anthropicMessageContentHasBody(content gjson.Result) bool {
 	}
 }
 
-// stripClaudeInjectMessageOutputConfig removes message-level output_config
-// before forwarding to a claude-inject container. The container owns the native
-// OAuth request and its beta headers; older native CLIs may not recognize newer
-// models' per-turn effort capability, so keeping the field here causes the
-// container to emit message-level output_config without the matching beta.
-// Top-level output_config.effort is preserved.
-func stripClaudeInjectMessageOutputConfig(account *Account, body []byte) []byte {
+// sanitizeClaudeInjectRequestBody prepares an Anthropic Messages request before
+// forwarding to a claude-inject container. The container owns the native OAuth
+// request and its beta headers; older native CLIs (2.1.300) do not recognize
+// newer models' per-turn effort or mid-conversation system-turn capabilities,
+// so keeping message-level output_config or role:"system" messages causes the
+// container to emit a request the upstream rejects with 400.
+//
+//   - message-level output_config is stripped (top-level effort is preserved)
+//   - empty directive-only system messages are removed
+//   - leading system messages are moved into the top-level system field
+//   - mid-conversation text system messages are appended to the preceding user
+//     message as text blocks (Anthropic's documented no-beta fallback)
+func sanitizeClaudeInjectRequestBody(account *Account, body []byte) []byte {
 	if account == nil || !account.IsClaudeInject() {
 		return body
 	}
 	if sanitized, changed := stripAnthropicMessageOutputConfigUnlessBeta(body, ""); changed {
-		return sanitized
+		body = sanitized
+	}
+	if sanitized, changed := foldClaudeInjectSystemMessages(body); changed {
+		body = sanitized
 	}
 	return body
+}
+
+// foldClaudeInjectSystemMessages removes content-bearing role:"system" messages
+// from the messages array for claude-inject accounts. Leading system messages
+// are appended to the top-level system prompt; mid-conversation system messages
+// are folded into the immediately preceding user message as text blocks, which
+// matches Anthropic's documented fallback when mid-conversation system turns
+// are unavailable. Non-text system blocks are left untouched.
+func foldClaudeInjectSystemMessages(body []byte) ([]byte, bool) {
+	msgsRes := gjson.GetBytes(body, "messages")
+	if !msgsRes.Exists() || !msgsRes.IsArray() {
+		return body, false
+	}
+	hasSystem := false
+	for _, msg := range msgsRes.Array() {
+		if msg.Get("role").String() == "system" {
+			hasSystem = true
+			break
+		}
+	}
+	if !hasSystem {
+		return body, false
+	}
+	var messages []json.RawMessage
+	if err := json.Unmarshal([]byte(msgsRes.Raw), &messages); err != nil {
+		return body, false
+	}
+	rebuilt := make([]json.RawMessage, 0, len(messages))
+	var leadingSystemTexts []string
+	changed := false
+	seenAssistant := false
+	for _, msg := range messages {
+		role := gjson.GetBytes(msg, "role").String()
+		if role == "assistant" {
+			seenAssistant = true
+			rebuilt = append(rebuilt, msg)
+			continue
+		}
+		if role != "system" {
+			rebuilt = append(rebuilt, msg)
+			continue
+		}
+		text, foldable := claudeInjectSystemMessageText(gjson.GetBytes(msg, "content"))
+		if !foldable {
+			// Unsupported non-text system blocks (e.g. tool changes): keep the
+			// message untouched rather than silently corrupting its structure.
+			rebuilt = append(rebuilt, msg)
+			continue
+		}
+		changed = true
+		if strings.TrimSpace(text) == "" {
+			// Directive-only/empty system control message: drop it.
+			continue
+		}
+		if !seenAssistant {
+			leadingSystemTexts = append(leadingSystemTexts, text)
+			continue
+		}
+		if n := len(rebuilt); n > 0 && gjson.GetBytes(rebuilt[n-1], "role").String() == "user" {
+			merged, err := appendTextToMessageContent(rebuilt[n-1], text)
+			if err == nil {
+				rebuilt[n-1] = json.RawMessage(merged)
+				continue
+			}
+		}
+		converted, err := convertSystemMessageToUser(msg, text)
+		if err != nil {
+			rebuilt = append(rebuilt, msg)
+			continue
+		}
+		rebuilt = append(rebuilt, json.RawMessage(converted))
+	}
+	if !changed {
+		return body, false
+	}
+	rebuiltBytes, err := json.Marshal(rebuilt)
+	if err != nil {
+		return body, false
+	}
+	out, err := sjson.SetRawBytes(body, "messages", rebuiltBytes)
+	if err != nil {
+		return body, false
+	}
+	for _, text := range leadingSystemTexts {
+		out, err = appendTextToTopLevelSystem(out, text)
+		if err != nil {
+			return body, false
+		}
+	}
+	return out, true
+}
+
+// claudeInjectSystemMessageText extracts plain text from a wire system message.
+// foldable is false when the content contains non-text blocks (tool additions /
+// removals), which this compatibility path does not rewrite.
+func claudeInjectSystemMessageText(content gjson.Result) (text string, foldable bool) {
+	switch {
+	case !content.Exists(), content.Type == gjson.Null:
+		return "", true
+	case content.Type == gjson.String:
+		return content.String(), true
+	case content.IsArray():
+		var blocks []json.RawMessage
+		if err := json.Unmarshal([]byte(content.Raw), &blocks); err != nil {
+			return "", false
+		}
+		parts := make([]string, 0, len(blocks))
+		for _, block := range blocks {
+			blockRes := gjson.ParseBytes(block)
+			if blockRes.Get("type").String() != "text" {
+				return "", false
+			}
+			parts = append(parts, blockRes.Get("text").String())
+		}
+		return strings.Join(parts, "\n\n"), true
+	default:
+		return "", false
+	}
+}
+
+func anthropicTextBlockRaw(text string) ([]byte, error) {
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}{Type: "text", Text: text})
+}
+
+func appendTextToMessageContent(msgRaw json.RawMessage, text string) ([]byte, error) {
+	contentRes := gjson.GetBytes(msgRaw, "content")
+	var blocks []json.RawMessage
+	switch {
+	case contentRes.Type == gjson.String:
+		first, err := anthropicTextBlockRaw(contentRes.String())
+		if err != nil {
+			return nil, err
+		}
+		blocks = append(blocks, json.RawMessage(first))
+	case contentRes.IsArray():
+		if err := json.Unmarshal([]byte(contentRes.Raw), &blocks); err != nil {
+			return nil, err
+		}
+	case !contentRes.Exists(), contentRes.Type == gjson.Null:
+	default:
+		return nil, fmt.Errorf("unsupported message content type")
+	}
+	block, err := anthropicTextBlockRaw(text)
+	if err != nil {
+		return nil, err
+	}
+	blocks = append(blocks, json.RawMessage(block))
+	encoded, err := json.Marshal(blocks)
+	if err != nil {
+		return nil, err
+	}
+	return sjson.SetRawBytes(msgRaw, "content", encoded)
+}
+
+func convertSystemMessageToUser(msgRaw json.RawMessage, text string) ([]byte, error) {
+	converted, err := sjson.DeleteBytes(msgRaw, "output_config")
+	if err != nil {
+		converted = append([]byte(nil), msgRaw...)
+	}
+	converted, err = sjson.SetBytes(converted, "role", "user")
+	if err != nil {
+		return nil, err
+	}
+	block, err := anthropicTextBlockRaw(text)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal([]json.RawMessage{json.RawMessage(block)})
+	if err != nil {
+		return nil, err
+	}
+	return sjson.SetRawBytes(converted, "content", encoded)
+}
+
+func appendTextToTopLevelSystem(body []byte, text string) ([]byte, error) {
+	systemRes := gjson.GetBytes(body, "system")
+	var blocks []json.RawMessage
+	switch {
+	case !systemRes.Exists(), systemRes.Type == gjson.Null:
+	case systemRes.Type == gjson.String:
+		first, err := anthropicTextBlockRaw(systemRes.String())
+		if err != nil {
+			return nil, err
+		}
+		blocks = append(blocks, json.RawMessage(first))
+	case systemRes.IsArray():
+		if err := json.Unmarshal([]byte(systemRes.Raw), &blocks); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("unsupported top-level system type")
+	}
+	block, err := anthropicTextBlockRaw(text)
+	if err != nil {
+		return nil, err
+	}
+	blocks = append(blocks, json.RawMessage(block))
+	encoded, err := json.Marshal(blocks)
+	if err != nil {
+		return nil, err
+	}
+	return sjson.SetRawBytes(body, "system", encoded)
 }
 
 // anthropicBetaTokensContains 检测逗号分隔的 anthropic-beta header 是否含指定 token。

@@ -114,7 +114,7 @@ func (s *GatewayService) buildUpstreamRequest(ctx context.Context, c *gin.Contex
 	// inject 容器的最终 OAuth 请求由容器内 native CLI 构造；旧版 native
 	// 不识别新模型的 per-turn effort 能力，保留消息级 output_config 会导致
 	// 容器发出缺少对应 beta 的请求并收到 400。先剥离该字段（保留顶层 effort）。
-	body = stripClaudeInjectMessageOutputConfig(account, body)
+	body = sanitizeClaudeInjectRequestBody(account, body)
 
 	// 能力维度 body sanitize：与最终 anthropic-beta header 对称
 	if sanitized, changed := sanitizeAnthropicBodyForBetaTokens(body, finalBetaHeader); changed {

@@ -394,7 +394,7 @@ func (s *GatewayService) buildCountTokensRequestAnthropicAPIKeyPassthrough(
 	if beta, ok := account.HeaderOverrideValue("anthropic-beta"); ok {
 		clientBeta = beta
 	}
-	body = stripClaudeInjectMessageOutputConfig(account, body)
+	body = sanitizeClaudeInjectRequestBody(account, body)
 	if sanitized, changed := sanitizeAnthropicBodyForBetaTokens(body, clientBeta); changed {
 		body = sanitized
 	}
@@ -508,7 +508,7 @@ func (s *GatewayService) buildCountTokensRequest(ctx context.Context, c *gin.Con
 		finalBetaHeader, finalBetaShouldSet = beta, true
 	}
 
-	body = stripClaudeInjectMessageOutputConfig(account, body)
+	body = sanitizeClaudeInjectRequestBody(account, body)
 
 	// 能力维度 body sanitize：与最终 anthropic-beta header 对称
 	if sanitized, changed := sanitizeAnthropicBodyForBetaTokens(body, finalBetaHeader); changed {
