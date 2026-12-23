@@ -124,12 +124,22 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	// Anthropic Fast is requested with speed=fast rather than OpenAI's
 	// service_tier. Attach it at this shared boundary so passthrough, OAuth and
 	// partial-stream results all use the same billing and usage-log path.
+	originalBody := append([]byte(nil), parsed.Body.Bytes()...)
+	lastWireBody := append([]byte(nil), originalBody...)
+	var lastUpstreamURL, lastUpstreamBeta string
 	defer func() {
 		if err != nil && account.IsClaudeInject() {
 			var fail *UpstreamFailoverError
 			if errors.As(err, &fail) {
 				fail.RedactUpstreamMessage = true
 			}
+		}
+		if err != nil {
+			bodyForDump := lastWireBody
+			if len(bodyForDump) == 0 {
+				bodyForDump = parsed.Body.Bytes()
+			}
+			dumpFailedGatewayRequest(c, account, parsed, originalBody, bodyForDump, lastUpstreamURL, lastUpstreamBeta, err)
 		}
 		if result != nil {
 			if tier := anthropicSpeedServiceTier(account, parsed.Speed, anthropicSpeedModel(parsed, result)); tier != nil {
@@ -410,7 +420,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 
 	// 重试循环
 	var resp *http.Response
-	lastWireBody := body
+	lastWireBody = body
 	retryStart := time.Now()
 	injectWarmupStart := time.Now()
 	injectWarmupAttempts := 0
@@ -428,6 +438,8 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 		// 记录本次实际发送的 wire body；只有请求成功后才写回 ParsedRequest，避免 400 retry 基于已签名 CCH 再改写。
 		lastWireBody = wireBody
+		lastUpstreamURL = upstreamReq.URL.String()
+		lastUpstreamBeta = getHeaderRaw(upstreamReq.Header, "anthropic-beta")
 
 		// 发送请求
 		resp, err = s.httpUpstream.DoWithTLS(upstreamReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
@@ -512,6 +524,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 					retryReq, retryWireBody, buildErr := s.buildUpstreamRequest(retryCtx, c, account, filteredBody, token, tokenType, reqModel, reqStream, shouldMimicClaudeCode)
 					releaseRetryCtx()
 					if buildErr == nil {
+						lastWireBody = retryWireBody
+						lastUpstreamURL = retryReq.URL.String()
+						lastUpstreamBeta = getHeaderRaw(retryReq.Header, "anthropic-beta")
 						retryResp, retryErr := s.httpUpstream.DoWithTLS(retryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
 						if retryErr == nil {
 							if fail := checkInjectRuntimeResponse(c, account, retryResp); fail != nil {
@@ -556,6 +571,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 									retryReq2, retryWireBody2, buildErr2 := s.buildUpstreamRequest(retryCtx2, c, account, filteredBody2, token, tokenType, reqModel, reqStream, shouldMimicClaudeCode)
 									releaseRetryCtx2()
 									if buildErr2 == nil {
+										lastWireBody = retryWireBody2
+										lastUpstreamURL = retryReq2.URL.String()
+										lastUpstreamBeta = getHeaderRaw(retryReq2.Header, "anthropic-beta")
 										retryResp2, retryErr2 := s.httpUpstream.DoWithTLS(retryReq2, proxyURL, account.ID, account.Concurrency, tlsProfile)
 										if retryErr2 == nil {
 											if fail := checkInjectRuntimeResponse(c, account, retryResp2); fail != nil {
@@ -638,6 +656,9 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 						budgetRetryReq, budgetWireBody, buildErr := s.buildUpstreamRequest(budgetRetryCtx, c, account, rectifiedBody, token, tokenType, reqModel, reqStream, shouldMimicClaudeCode)
 						releaseBudgetRetryCtx()
 						if buildErr == nil {
+							lastWireBody = budgetWireBody
+							lastUpstreamURL = budgetRetryReq.URL.String()
+							lastUpstreamBeta = getHeaderRaw(budgetRetryReq.Header, "anthropic-beta")
 							budgetRetryResp, retryErr := s.httpUpstream.DoWithTLS(budgetRetryReq, proxyURL, account.ID, account.Concurrency, tlsProfile)
 							if retryErr == nil {
 								if fail := checkInjectRuntimeResponse(c, account, budgetRetryResp); fail != nil {

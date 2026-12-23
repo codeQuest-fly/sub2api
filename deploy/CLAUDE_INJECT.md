@@ -548,6 +548,27 @@ sub2api image:
   (`sha256:e668a3e9e3ce8085a837ed8f88483ae5440e7613f07c57c6db4f1538300b8fed`).
 - No catalog change: r13.2 remains the default claude-inject version.
 
+## 9.4 2026-12-23 failed request body dump
+
+```text
+sub2api image:
+  weishaw/sub2api:inject-20261223-r13.2-error-dump
+  digest sha256:d796ae6d631007fbfa2b73b93f2b04735951072ef8a7415698f3c63d3b8e4c79
+```
+
+- Failed gateway requests now write complete bodies under
+  `/app/data/error-requests/<request_id>/` (host
+  `/opt/sub2api-deploy/data/error-requests/<request_id>/`):
+  `client.body`, `upstream.body`, and `meta.json` (request/account/model/
+  upstream status/error/beta fields). Files are mode `0600`, directories `0700`,
+  and older than 7 days are pruned best-effort. Override the directory with
+  `SUB2API_ERROR_REQUEST_DUMP_DIR`; it is enabled automatically when
+  `/app/data` exists.
+- Previous sub2api image for rollback:
+  `weishaw/sub2api:inject-20261223-r13.2-inject-fix`
+  (`sha256:39666b42764c7123e1d07f8ed2bfbfd69d4df3387f4404f364e40fcf0a4e948b`).
+- No catalog change: r13.2 remains the default claude-inject version.
+
 ## 10. Hard rules
 
 ```text
