@@ -1028,7 +1028,10 @@ func anthropicMessageContentHasBody(content gjson.Result) bool {
 //
 //   - message-level output_config is stripped (top-level effort is preserved)
 //   - empty directive-only system messages are removed
-//   - leading system messages are moved into the top-level system field
+//   - a system message at messages[0] is moved into the top-level system field
+//     (Anthropic forbids content-bearing system messages as the first entry)
+//   - leading system messages after a user turn are kept in place (valid and
+//     cache-friendly; only mid-conversation system turns are rejected)
 //   - mid-conversation text system messages are appended to the preceding user
 //     message as text blocks (Anthropic's documented no-beta fallback)
 func sanitizeClaudeInjectRequestBody(account *Account, body []byte) []byte {
@@ -1091,12 +1094,26 @@ func foldClaudeInjectSystemMessages(body []byte) ([]byte, bool) {
 			rebuilt = append(rebuilt, msg)
 			continue
 		}
+		if !seenAssistant && len(rebuilt) > 0 {
+			// A content-bearing system message after a user turn and before the
+			// first assistant turn is valid on Anthropic's API. Keep it in place
+			// so the client's original prompt layout and cache prefix survive.
+			// Only empty directive-only control messages are dropped.
+			if strings.TrimSpace(text) == "" {
+				changed = true
+				continue
+			}
+			rebuilt = append(rebuilt, msg)
+			continue
+		}
 		changed = true
 		if strings.TrimSpace(text) == "" {
 			// Directive-only/empty system control message: drop it.
 			continue
 		}
 		if !seenAssistant {
+			// Content-bearing system message as the first entry is invalid;
+			// move it into the top-level system prompt.
 			leadingSystemTexts = append(leadingSystemTexts, text)
 			continue
 		}
@@ -1163,15 +1180,27 @@ func claudeInjectSystemMessageText(content gjson.Result) (text string, foldable 
 }
 
 func anthropicTextBlockRaw(text string) ([]byte, error) {
+	return anthropicTextBlockRawWithCacheControl(text, nil)
+}
+
+func anthropicTextBlockRawWithCacheControl(text string, cacheControl json.RawMessage) ([]byte, error) {
+	if len(cacheControl) == 0 {
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}{Type: "text", Text: text})
+	}
 	return json.Marshal(struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}{Type: "text", Text: text})
+		Type         string          `json:"type"`
+		Text         string          `json:"text"`
+		CacheControl json.RawMessage `json:"cache_control"`
+	}{Type: "text", Text: text, CacheControl: cacheControl})
 }
 
 func appendTextToMessageContent(msgRaw json.RawMessage, text string) ([]byte, error) {
 	contentRes := gjson.GetBytes(msgRaw, "content")
 	var blocks []json.RawMessage
+	var trailingCacheControl json.RawMessage
 	switch {
 	case contentRes.Type == gjson.String:
 		first, err := anthropicTextBlockRaw(contentRes.String())
@@ -1183,11 +1212,22 @@ func appendTextToMessageContent(msgRaw json.RawMessage, text string) ([]byte, er
 		if err := json.Unmarshal([]byte(contentRes.Raw), &blocks); err != nil {
 			return nil, err
 		}
+		if len(blocks) > 0 {
+			last := blocks[len(blocks)-1]
+			if cc := gjson.GetBytes(last, "cache_control"); cc.Exists() {
+				stripped, err := sjson.DeleteBytes(last, "cache_control")
+				if err != nil {
+					return nil, err
+				}
+				blocks[len(blocks)-1] = json.RawMessage(stripped)
+				trailingCacheControl = json.RawMessage(cc.Raw)
+			}
+		}
 	case !contentRes.Exists(), contentRes.Type == gjson.Null:
 	default:
 		return nil, fmt.Errorf("unsupported message content type")
 	}
-	block, err := anthropicTextBlockRaw(text)
+	block, err := anthropicTextBlockRawWithCacheControl(text, trailingCacheControl)
 	if err != nil {
 		return nil, err
 	}

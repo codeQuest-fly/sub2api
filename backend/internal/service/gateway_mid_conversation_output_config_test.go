@@ -510,7 +510,7 @@ func TestBuildUpstreamRequest_ClaudeInjectFoldsSystemMessages(t *testing.T) {
 		`{"role":"user","content":"First"},` +
 		`{"role":"system","content":"# Environment\nYou are powered by claude-opus-5-6."},` +
 		`{"role":"assistant","content":[{"type":"text","text":"ok"}]},` +
-		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"},{"type":"text","text":"before","cache_control":{"type":"ephemeral"}}]},` +
 		`{"role":"system","content":"One of your commands was slow. From now on, make slow commands finish sooner."},` +
 		`{"role":"assistant","content":[{"type":"text","text":"working"}]},` +
 		`{"role":"user","content":"Continue"},` +
@@ -537,18 +537,55 @@ func TestBuildUpstreamRequest_ClaudeInjectFoldsSystemMessages(t *testing.T) {
 	out := readMidConversationBodyForTest(t, req)
 
 	require.Equal(t, "high", gjson.GetBytes(out, "output_config.effort").String())
-	require.Equal(t, int64(2), gjson.GetBytes(out, "system.#").Int())
-	require.Equal(t, "Top prompt", gjson.GetBytes(out, "system.0.text").String())
-	require.Equal(t, "# Environment\nYou are powered by claude-opus-5-6.", gjson.GetBytes(out, "system.1.text").String())
-	require.Equal(t, int64(6), gjson.GetBytes(out, "messages.#").Int())
-	require.False(t, gjson.GetBytes(out, "messages.#(role==\"system\")").Exists())
+	// Leading system message after user[0] stays in place so the original
+	// prompt layout and cache prefix are preserved.
+	require.Equal(t, "Top prompt", gjson.GetBytes(out, "system").String())
+	require.Equal(t, int64(7), gjson.GetBytes(out, "messages.#").Int())
 	require.Equal(t, "First", gjson.GetBytes(out, "messages.0.content").String())
-	require.Equal(t, "ok", gjson.GetBytes(out, "messages.1.content.0.text").String())
-	require.Equal(t, "tool_result", gjson.GetBytes(out, "messages.2.content.0.type").String())
-	require.Equal(t, "One of your commands was slow. From now on, make slow commands finish sooner.", gjson.GetBytes(out, "messages.2.content.1.text").String())
-	require.Equal(t, "working", gjson.GetBytes(out, "messages.3.content.0.text").String())
-	require.Equal(t, "Continue", gjson.GetBytes(out, "messages.4.content").String())
-	require.Equal(t, "done", gjson.GetBytes(out, "messages.5.content.0.text").String())
+	require.Equal(t, "system", gjson.GetBytes(out, "messages.1.role").String())
+	require.Equal(t, "# Environment\nYou are powered by claude-opus-5-6.", gjson.GetBytes(out, "messages.1.content").String())
+	require.Equal(t, "ok", gjson.GetBytes(out, "messages.2.content.0.text").String())
+	require.Equal(t, "tool_result", gjson.GetBytes(out, "messages.3.content.0.type").String())
+	require.Equal(t, "before", gjson.GetBytes(out, "messages.3.content.1.text").String())
+	require.False(t, gjson.GetBytes(out, "messages.3.content.1.cache_control").Exists())
+	require.Equal(t, "One of your commands was slow. From now on, make slow commands finish sooner.", gjson.GetBytes(out, "messages.3.content.2.text").String())
+	require.Equal(t, "ephemeral", gjson.GetBytes(out, "messages.3.content.2.cache_control.type").String())
+	require.Equal(t, "working", gjson.GetBytes(out, "messages.4.content.0.text").String())
+	require.Equal(t, "Continue", gjson.GetBytes(out, "messages.5.content").String())
+	require.Equal(t, "done", gjson.GetBytes(out, "messages.6.content.0.text").String())
+	require.Len(t, gjson.GetBytes(out, "messages.#(role==\"system\")#").Array(), 1)
+}
+
+func TestBuildUpstreamRequest_ClaudeInjectMovesFirstSystemMessageToTopLevel(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"model":"claude-opus-5-6","messages":[` +
+		`{"role":"system","content":"Initial environment"},` +
+		`{"role":"user","content":"Hello"},` +
+		`{"role":"assistant","content":[{"type":"text","text":"ok"}]}]}`)
+	account := &Account{
+		ID:       9004,
+		Platform: PlatformAnthropic,
+		Type:     AccountTypeAPIKey,
+		Credentials: map[string]any{
+			"api_key":  "synthetic-inject-client-key",
+			"base_url": "http://inject-9004-egress:8890",
+		},
+		Extra:       map[string]any{"inject": map[string]any{"id": "fixture"}},
+		Status:      StatusActive,
+		Schedulable: true,
+	}
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	svc := &GatewayService{cfg: &config.Config{}}
+	req, _, err := svc.buildUpstreamRequest(context.Background(), c, account, body,
+		"synthetic-inject-client-key", "apikey", "claude-opus-5-6", false, false)
+	require.NoError(t, err)
+	out := readMidConversationBodyForTest(t, req)
+	require.Equal(t, int64(1), gjson.GetBytes(out, "system.#").Int())
+	require.Equal(t, "Initial environment", gjson.GetBytes(out, "system.0.text").String())
+	require.Equal(t, int64(2), gjson.GetBytes(out, "messages.#").Int())
+	require.Equal(t, "user", gjson.GetBytes(out, "messages.0.role").String())
+	require.Equal(t, "assistant", gjson.GetBytes(out, "messages.1.role").String())
 }
 
 func TestBuildUpstreamRequest_NonInjectKeepsSystemMessages(t *testing.T) {
