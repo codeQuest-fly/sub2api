@@ -170,25 +170,27 @@ Recent versions:
 | r12 | `claude-inject-reconstructed:2.1.300-sub2api-r12-20261031` | `sha256:beeff6eafb35709377f115c310a4c6fd8dab26e47a020f9180f764654830581a` | tool JSON relay fallback |
 | r13.1 | `claude-inject-reconstructed:2.1.300-sub2api-r13.1-20261129` | `sha256:bfc5a145dd952b216c037b7e941bb5ab17e9d9f833240900e0fe12c994bc23d2` | 128 MiB bodies; strict relayed tool JSON |
 | r13.2 | `claude-inject-reconstructed:2.1.300-sub2api-r13.2-20261222` | `sha256:cd5412a6750f3b25bcd21873636fc29203249676976e35d3092d6e29aa646ed8` | worker recovery; TPM pre-execution release; runtime error termination; previous default (rollback) |
-| r13.3 | `claude-inject-reconstructed:2.1.300-sub2api-r13.3-opus56-20261223` | `sha256:35215e62c653f554dd34256a88fb0954356cd80954a68010e90c16579a0b8c53` | native 2.1.300 catalog adds `claude-opus-5-6` native 1M (stops auto-compact); **catalog default** |
+| r13.3 | `claude-inject-reconstructed:2.1.300-sub2api-r13.3-opus56-20261223` | `sha256:35215e62c653f554dd34256a88fb0954356cd80954a68010e90c16579a0b8c53` | native 2.1.300 catalog adds `claude-opus-5-6` native 1M (stops auto-compact); previous default |
+| r13.4 | `claude-inject-reconstructed:2.1.300-sub2api-r13.4-outbound-limit-20261225` | `sha256:7e5c45d7573241b16f61bfea068994aca0349e5e5bad6b47bde878249144c1a5` | outbound wire sanitizer follows `CC_MAX_REQUEST_BYTES`; fixes >8 MiB requests skipping tool dedupe; **catalog default** |
 
-Current r13.3 artifact hashes:
+Current r13.4 artifact hashes:
 
 ```text
-pyz:    84b3a26e4ab6d892b69f004d842d082146ca8ecfbde79eb55d5b25e2ee5ecfc2
+pyz:    463f7bbcc98ccddf10fcd72508c3ddc1541f08e3caaf6ead4dd7c4297e54c1ba
 native: e685444e50d9673707052916acb9866896b7c522862b7d93daf20a0026676dc6
 ```
 
-r13.3 catalog entry:
+r13.4 catalog entry:
 
 ```text
-id: v-6b2b87699e910f0a
-label: 2.1.300-r13.3-opus56
+id: v-bd44829ff4c5b16f
+label: 2.1.300-r13.4-outbound-limit
 status: active
 is_default: true
-image_digest: sha256:35215e62c653f554dd34256a88fb0954356cd80954a68010e90c16579a0b8c53
+image_digest: sha256:7e5c45d7573241b16f61bfea068994aca0349e5e5bad6b47bde878249144c1a5
 ```
 
+r13.3 rollback entry: `v-6b2b87699e910f0a` (active, `is_default=false`).
 r13.2 rollback entry: `v-df605ff1f591b8b0` (active, `is_default=false`).
 Catalog backup created after the update:
 `/opt/sub2api-deploy/backups/versions.json.post-r13.3-20261223-024800`;
@@ -634,6 +636,40 @@ catalog entry:
   `sha256:bfc5a145dd952b216c037b7e941bb5ab17e9d9f833240900e0fe12c994bc23d2`)
   or `v-df605ff1f591b8b0` (r13.2). Do not delete account volumes, egress
   containers, or proxy bindings.
+
+## 9.7 2026-12-25 claude-inject r13.4 — outbound sanitizer limit
+
+```text
+claude-inject image:
+  claude-inject-reconstructed:2.1.300-sub2api-r13.4-outbound-limit-20261225
+  digest sha256:7e5c45d7573241b16f61bfea068994aca0349e5e5bad6b47bde878249144c1a5
+pyz:    463f7bbcc98ccddf10fcd72508c3ddc1541f08e3caaf6ead4dd7c4297e54c1ba
+native: e685444e50d9673707052916acb9866896b7c522862b7d93daf20a0026676dc6
+
+catalog entry:
+  id v-bd44829ff4c5b16f
+  label 2.1.300-r13.4-outbound-limit
+  status active
+  is_default true
+```
+
+- Root cause: r13.1 raised the inbound request-body bound to 128 MiB, but
+  `server/runtime/upstream.js` still had hardcoded 8 MiB guards in
+  `readBodyText()` and `sanitizeWireBody()`. Requests above 8 MiB skipped
+  outbound sanitization, so native CLI merged-tool duplicates reached
+  Anthropic as `400 tools: Tool names must be unique.`; billing-header
+  sanitization and cache_control normalization were skipped too.
+- Change: outbound body reads and `sanitizeWireBody()` now reuse
+  `maxRequestBytes()` / `CC_MAX_REQUEST_BYTES` (default 128 MiB), with
+  UTF-8 byte checks for string bodies and the same limit for Uint8Array
+  bodies. `dedupeToolDefinitions()` accepts the same limit for tests.
+- Validation: Python 264 tests, Bun 102 tests, compile pass; added >8 MiB
+  string/Uint8Array, env-limit, and `lastRequest`/dedupe stats regression
+  tests. Accounts 468/471 upgraded and healthy; account 432 unchanged.
+- Rollback: set default back to `v-6b2b87699e910f0a` (r13.3) and rollback
+  accounts 468/471 to that version; previous image digest
+  `sha256:35215e62c653f554dd34256a88fb0954356cd80954a68010e90c16579a0b8c53`.
+  Do not delete account volumes, egress containers, or proxy bindings.
 
 ## 10. Hard rules
 
