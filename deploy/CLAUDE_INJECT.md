@@ -671,6 +671,29 @@ catalog entry:
   `sha256:35215e62c653f554dd34256a88fb0954356cd80954a68010e90c16579a0b8c53`.
   Do not delete account volumes, egress containers, or proxy bindings.
 
+## 9.8 2026-12-26 remove inject exit-IP uniqueness fence
+
+```text
+sub2api image:
+  weishaw/sub2api:inject-20261226-no-exit-ip-fence
+  digest sha256:e19e615d7825ac9234fa5edb8740c0c2184c826c7274a489edb67b281baa695b
+```
+
+- Removed the `INJECT_EXIT_IP_IN_USE` check from both
+  `POST /api/v1/admin/accounts/inject` and
+  `PATCH /api/v1/admin/accounts/{id}/inject/egress`.
+  Reusing the same proxy/exit IP for multiple Claude inject accounts is
+  allowed again, matching the previous behavior.
+- The per-stack proxy probe and metadata refresh (`proxy_exit_ip` etc.) are
+  unchanged; only the cross-account uniqueness rejection was removed.
+- Previous sub2api image for rollback:
+  `weishaw/sub2api:inject-20261223-r13.2-system-fold`
+  (`sha256:17c2a5fb26672365ef8f52c67ea1c42752895ce5f3b1e09396900118af5e4a06`).
+- Compose backup:
+  `/opt/sub2api-deploy/backups/docker-compose.local.yml.pre-no-exit-ip-fence-20261226-075218`;
+  container inspect backup:
+  `/opt/sub2api-deploy/backups/sub2api-container-pre-no-exit-ip-fence-20261226-075218.json`.
+
 ## 10. Hard rules
 
 ```text
